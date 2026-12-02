@@ -9,7 +9,7 @@ jobs:
   publish:
     permissions:
       contents: write # create the GitHub release and push/move tags
-    uses: geolonia/.github/.github/workflows/reusable-release-auto-on-tag.yml@248bb3dfce46a530209fe75f8fdad174a2a852f5 # v1.43.6
+    uses: geolonia/.github/.github/workflows/reusable-release-auto-on-tag.yml@3b8c1453ab1ac38608b5c402a84cf01a866d3dc9 # v1.44.0
     # Pass only the secrets the reusable declares, not `inherit`.
     secrets:
       WORKFLOWS_CLIENT_ID: ${{ secrets.WORKFLOWS_CLIENT_ID }}
