@@ -4,8 +4,9 @@ name: Test security actions
 # request's own commit, in the one-job layout the suite uses, against this
 # repository. The suite and the scanner reusables pick these actions up with
 # `uses: $/...` at their own commit, so a change to an action reaches every
-# consumer with the next release; it is tested here first. Also runs the standalone scanner reusables, which use the same actions.
-# Runs only when an action, a scanner reusable or this file changes.
+# consumer with the next release; it is tested here first. Also runs the
+# standalone scanner reusables, which use the same actions. Runs only when an
+# action, a scanner reusable or this file changes.
 
 on:
   pull_request:
