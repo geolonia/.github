@@ -1,0 +1,57 @@
+name: "Supply-chain scan (bumblebee)"
+description: >-
+  Match the packages in the checkout against Bumblebee's threat-intel
+  exposure catalogs, and report a status. Never fails on findings: the
+  caller decides. Used by the Security Suite and the Bumblebee Scan reusable.
+
+inputs:
+  bumblebee-version:
+    description: "Bumblebee release tag, also the source of threat_intel/. Empty uses the pin in bumblebee.sh."
+    required: false
+    default: ""
+  profile:
+    description: "Scan profile: baseline, project, or deep."
+    required: false
+    default: "project"
+  ecosystems:
+    description: "Comma-separated ecosystems to scan. Empty scans all."
+    required: false
+    default: ""
+  fail-on-findings:
+    description: "\"true\": findings give status fail, else warn."
+    required: false
+    default: "true"
+  token:
+    description: "Token for downloading the Bumblebee release."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: "ok, warn, fail, or error (the scan did not complete)."
+    value: ${{ steps.scan.outputs.status }}
+  total:
+    description: "Number of exposure matches."
+    value: ${{ steps.scan.outputs.total }}
+  scan-failed:
+    description: "\"true\" when the scan did not complete."
+    value: ${{ steps.scan.outputs.scan_failed }}
+  version:
+    description: "The Bumblebee release used."
+    value: ${{ steps.scan.outputs.version }}
+  report:
+    description: "Path of the NDJSON findings file."
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        BUMBLEBEE_VERSION: ${{ inputs.bumblebee-version }}
+        PROFILE: ${{ inputs.profile }}
+        ECOSYSTEMS: ${{ inputs.ecosystems }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: bash "${GITHUB_ACTION_PATH}/bumblebee.sh"

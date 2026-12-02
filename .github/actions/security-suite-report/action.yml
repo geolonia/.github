@@ -1,0 +1,73 @@
+name: "Security Suite summary"
+description: >-
+  Post or update the Security Suite's one consolidated pull request comment
+  from the scanners' statuses, then fail when an error-severity condition
+  blocks the pull request. The single gate of the suite.
+
+inputs:
+  supply-status:
+    description: "Status of the supply-chain scan (ok, warn, fail, error)."
+    required: false
+    default: ""
+  supply-total:
+    description: "Number of supply-chain matches."
+    required: false
+    default: ""
+  secret-status:
+    description: "Status of the secret-leak scan."
+    required: false
+    default: ""
+  secret-total:
+    description: "Number of potential secrets."
+    required: false
+    default: ""
+  pin-status:
+    description: "Status of the action pinning check (ok, warn, fail, error)."
+    required: false
+    default: ""
+  zizmor-status:
+    description: "Status of the actions audit (ok, warn, error)."
+    required: false
+    default: ""
+  zizmor-errors:
+    description: "Number of zizmor error-severity findings."
+    required: false
+    default: ""
+  zizmor-warnings:
+    description: "Number of zizmor warnings."
+    required: false
+    default: ""
+  zizmor-notices:
+    description: "Number of zizmor notices."
+    required: false
+    default: ""
+  post-comment:
+    description: "\"false\" only logs the summary and gates, without commenting."
+    required: false
+    default: "true"
+  token:
+    description: "Token that can comment on the pull request."
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        POST_COMMENT: ${{ inputs.post-comment }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        SUPPLY_STATUS: ${{ inputs.supply-status }}
+        SUPPLY_TOTAL: ${{ inputs.supply-total }}
+        SECRET_STATUS: ${{ inputs.secret-status }}
+        SECRET_TOTAL: ${{ inputs.secret-total }}
+        PIN_STATUS: ${{ inputs.pin-status }}
+        ZIZMOR_STATUS: ${{ inputs.zizmor-status }}
+        ZIZMOR_ERRORS: ${{ inputs.zizmor-errors }}
+        ZIZMOR_WARNINGS: ${{ inputs.zizmor-warnings }}
+        ZIZMOR_NOTICES: ${{ inputs.zizmor-notices }}
+      run: bash "${GITHUB_ACTION_PATH}/report.sh"

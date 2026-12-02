@@ -1,0 +1,72 @@
+name: "Secret leak scan (betterleaks)"
+description: >-
+  Scan the commits a pull request adds for secrets with betterleaks, and
+  report a status. Never fails on findings: the caller decides. Used by the
+  Security Suite and the Secret Leak Check reusable. Needs a full-history
+  checkout (fetch-depth: 0) in the workspace.
+
+inputs:
+  betterleaks-image:
+    description: "betterleaks image pinned by digest. Empty uses the pin in betterleaks.sh."
+    required: false
+    default: ""
+  fail-on-findings:
+    description: "\"true\": findings give status fail, else warn."
+    required: false
+    default: "true"
+  config-path:
+    description: "Explicit .betterleaks.toml in the checkout. Empty auto-detects, then falls back to config-repo."
+    required: false
+    default: ""
+  config-repo:
+    description: "owner/repo of the centralized .betterleaks.toml. Empty disables the fallback."
+    required: false
+    default: "geolonia/.github"
+  config-ref:
+    description: "Ref of the centralized .betterleaks.toml."
+    required: false
+    default: "main"
+  base-ref:
+    description: "Ref to diff against. Empty uses the pull request base."
+    required: false
+    default: ""
+  validate-secrets:
+    description: "\"true\" to validate findings against live APIs."
+    required: false
+    default: "false"
+  token:
+    description: "Token to fetch the centralized config."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: "ok, warn, fail, or error (the scan did not complete)."
+    value: ${{ steps.scan.outputs.status }}
+  total:
+    description: "Number of potential secrets found."
+    value: ${{ steps.scan.outputs.total }}
+  scan-failed:
+    description: "\"true\" when the scan did not complete."
+    value: ${{ steps.scan.outputs.scan_failed }}
+  report:
+    description: "Path of the JSON report."
+    value: ${{ steps.scan.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        BETTERLEAKS_IMAGE: ${{ inputs.betterleaks-image }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        CONFIG_PATH: ${{ inputs.config-path }}
+        CONFIG_REPO: ${{ inputs.config-repo }}
+        CONFIG_REF: ${{ inputs.config-ref }}
+        BASE_OVERRIDE: ${{ inputs.base-ref }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        VALIDATE_SECRETS: ${{ inputs.validate-secrets }}
+      run: bash "${GITHUB_ACTION_PATH}/betterleaks.sh"

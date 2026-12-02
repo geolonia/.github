@@ -1,0 +1,70 @@
+name: "Action pinning check (pinact)"
+description: >-
+  Check that every GitHub Action and reusable workflow the checkout uses is
+  pinned to a full commit SHA with a matching version comment and meets the
+  .pinact.yml minimum release age, and that pinact could read every
+  reference. Validation only, it never edits a file. The action fails when
+  it finds a problem; the result output is set either way, so call it with
+  continue-on-error and read the outputs. Used by the Security Suite and the
+  Action Pinning Check reusable.
+
+inputs:
+  config-repo:
+    description: "owner/repo of the centralized .pinact.yml, used when the repo has none. Empty disables the fallback."
+    required: false
+    default: "geolonia/.github"
+  config-ref:
+    description: "Ref of the centralized .pinact.yml."
+    required: false
+    default: "main"
+  token:
+    description: "Token to fetch the centralized config."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  result:
+    description: "ok, or problems (unpinned, comment-mismatched, too young, or unread by pinact)."
+    value: ${{ steps.result.outputs.result || 'problems' }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CONFIG_REPO: ${{ inputs.config-repo }}
+        CONFIG_REF: ${{ inputs.config-ref }}
+      run: bash "${GITHUB_ACTION_PATH}/pinact-prepare.sh"
+
+    - id: pinact
+      uses: suzuki-shunsuke/pinact-action@896d595f299e71d65b9d28349d6956abe144390a # v3.0.0
+      with:
+        # Validation only: pinact reports problems and exits non-zero, but
+        # never rewrites workflows or pushes a fix from CI.
+        fix: "false"
+        # --verify-comment: the version comment must match the pinned SHA.
+        verify: "true"
+        # --verify-min-age: enforce the .pinact.yml minimum release age
+        # against the currently pinned versions.
+        verify_min_age: "true"
+
+    # Runs even when pinact failed, so both kinds of problem show at once.
+    - id: coverage
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: bash "${GITHUB_ACTION_PATH}/pinact-coverage.sh"
+
+    - id: result
+      if: ${{ always() }}
+      shell: bash
+      env:
+        PINACT: ${{ steps.pinact.outcome }}
+        COVERAGE: ${{ steps.coverage.outcome }}
+      run: |
+        if [ "${PINACT}" = "success" ] && [ "${COVERAGE}" = "success" ]; then
+          echo "result=ok" >> "$GITHUB_OUTPUT"
+          echo "All referenced actions are pinned, comment-matched, and meet the minimum release age."
+        else
+          echo "result=problems" >> "$GITHUB_OUTPUT"
+        fi
