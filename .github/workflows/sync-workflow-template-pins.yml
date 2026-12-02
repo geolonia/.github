@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # push + PR happen via the app token, not GITHUB_TOKEN
+    timeout-minutes: 60
     steps:
       - name: Mint app token
         id: app_token
