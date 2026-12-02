@@ -43,7 +43,11 @@ name: "[REUSABLE] Security Suite"
 #
 # Permissions: the job needs pull-requests: write for the comment. A called
 # reusable can only downgrade the caller's token, so the CALLER job's `uses:`
-# must grant at least that.
+# must grant at least that. Trade-off of one job: every scanner step runs with
+# that token, where pinact and zizmor had contents: read in jobs of their own
+# (bumblebee and betterleaks already had pull-requests: write). The scanners
+# never run code from the checkout, the checkout keeps no credentials, and
+# fork and Dependabot pull requests get a read-only token whatever is granted.
 #
 # Pinning: third-party actions (checkout, upload-artifact, and inside the
 # actions zizmor-action and pinact-action) are SHA-pinned. Scanner versions
@@ -55,6 +59,12 @@ name: "[REUSABLE] Security Suite"
 
 on:
   workflow_call:
+    inputs:
+      post-comment:
+        description: "false only logs the summary and gates, without the PR comment. For tests in this repository, where the real suite posts the comment."
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -118,6 +128,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: $/.github/actions/security-suite-report
         with:
+          post-comment: ${{ inputs.post-comment }}
           supply-status: ${{ steps.supply.outputs.status }}
           supply-total: ${{ steps.supply.outputs.total }}
           secret-status: ${{ steps.secret.outputs.status }}

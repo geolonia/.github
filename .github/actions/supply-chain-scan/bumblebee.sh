@@ -42,6 +42,10 @@ mkdir -p "${DIR}"
 FINDINGS="${DIR}/findings.ndjson"
 out "report=${FINDINGS}"
 
+if [[ ! "${BUMBLEBEE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  fail_scan "bumblebee-version '${BUMBLEBEE_VERSION}' is not a release tag like v1.2.3."
+fi
+
 ASSET="bumblebee_${BUMBLEBEE_VERSION#v}_linux_amd64.tar.gz"
 if ! (
   cd "${DIR}" &&

@@ -59,6 +59,10 @@ else
 fi
 echo "Diffing ${BASE_REF}..${HEAD_REF}"
 
+if [[ ! "${BETTERLEAKS_IMAGE}" =~ ^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$ ]]; then
+  fail_scan "betterleaks-image '${BETTERLEAKS_IMAGE}' is not an image pinned by sha256 digest."
+fi
+
 # --platform makes a wrong pin fail here with "no matching manifest" instead
 # of later with "exec format error": a digest that names a single-platform
 # child manifest only runs on that platform, and the runners are amd64.

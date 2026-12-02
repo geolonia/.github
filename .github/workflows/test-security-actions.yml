@@ -1,12 +1,15 @@
 name: Test security actions
 
-# Runs the Security Suite's scanner actions (.github/actions/) from the pull
-# request's own commit, in the one-job layout the suite uses, against this
-# repository. The suite and the scanner reusables pick these actions up with
-# `uses: $/...` at their own commit, so a change to an action reaches every
-# consumer with the next release; it is tested here first. Also runs the
-# standalone scanner reusables, which use the same actions. Runs only when an
-# action, a scanner reusable or this file changes.
+# Runs the Security Suite (reusable-security-suite.yml) and its scanner
+# actions (.github/actions/) from the pull request's own commit, against this
+# repository, without posting the suite comment (this repository's own
+# Security Suite run posts the real one). The suite and the scanner reusables
+# pick these actions up with `uses: $/...` at their own commit, so a change to
+# an action reaches every consumer with the next release; it is tested here
+# first. Also runs the
+# standalone scanner reusables, which use the same actions, and checks that a
+# scan that cannot run is reported as an error and blocks the gate. Runs only
+# when an action, a scanner reusable or this file changes.
 
 on:
   pull_request:
@@ -27,12 +30,22 @@ permissions:
 
 jobs:
   suite:
-    name: Security actions (one job)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    name: Security Suite (this commit)
     permissions:
       contents: read
-      pull-requests: write # the summary comment
+      pull-requests: write
+    uses: $/.github/workflows/reusable-security-suite.yml
+    with:
+      post-comment: false
+
+  # A scan that cannot run must report status error, its outputs must still be
+  # readable after the failed action, and the gate must fail on it.
+  error-paths:
+    name: Scan failures block the gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - name: Checkout (full history, for the PR diff scan)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,42 +53,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Secrets (betterleaks)
+      - name: betterleaks with an image that does not exist
         id: secret
         continue-on-error: true
         uses: $/.github/actions/secret-leak-scan
+        with:
+          betterleaks-image: ghcr.io/betterleaks/betterleaks@sha256:0000000000000000000000000000000000000000000000000000000000000000
 
-      - name: Supply chain (bumblebee)
+      - name: bumblebee with a release that does not exist
         id: supply
         continue-on-error: true
         uses: $/.github/actions/supply-chain-scan
+        with:
+          bumblebee-version: v0.0.0
 
-      - name: Actions audit (zizmor)
-        id: zizmor
-        if: ${{ !cancelled() }}
+      - name: bumblebee with a version that is not a release tag
+        id: badversion
         continue-on-error: true
-        uses: $/.github/actions/actions-audit
+        uses: $/.github/actions/supply-chain-scan
+        with:
+          bumblebee-version: latest
 
-      - name: Action pinning (pinact)
-        id: pinact
-        if: ${{ !cancelled() }}
+      - name: Gate on the failed scans
+        id: gate
         continue-on-error: true
-        uses: $/.github/actions/action-pinning
-
-      - name: Outputs
-        if: ${{ !cancelled() }}
-        env:
-          SECRET: ${{ steps.secret.outputs.status }}/${{ steps.secret.outputs.total }}/${{ steps.secret.outputs.report }}
-          SUPPLY: ${{ steps.supply.outputs.status }}/${{ steps.supply.outputs.total }}/${{ steps.supply.outputs.version }}/${{ steps.supply.outputs.report }}
-          ZIZMOR: ${{ steps.zizmor.outputs.status }}/${{ steps.zizmor.outputs.errors }}/${{ steps.zizmor.outputs.warnings }}/${{ steps.zizmor.outputs.notices }}
-          PINACT: ${{ steps.pinact.outputs.result }}
-        run: |
-          printf 'secret  %s\nsupply  %s\nzizmor  %s\npinact  %s\n' "${SECRET}" "${SUPPLY}" "${ZIZMOR}" "${PINACT}"
-
-      # No comment: this repository's own Security Suite run posts the real
-      # one, with the same marker.
-      - name: Summary and gate
-        if: ${{ !cancelled() }}
         uses: $/.github/actions/security-suite-report
         with:
           post-comment: "false"
@@ -83,11 +84,38 @@ jobs:
           supply-total: ${{ steps.supply.outputs.total }}
           secret-status: ${{ steps.secret.outputs.status }}
           secret-total: ${{ steps.secret.outputs.total }}
-          pin-status: ${{ steps.pinact.outputs.result == 'ok' && 'ok' || 'warn' }}
-          zizmor-status: ${{ steps.zizmor.outputs.status }}
-          zizmor-errors: ${{ steps.zizmor.outputs.errors }}
-          zizmor-warnings: ${{ steps.zizmor.outputs.warnings }}
-          zizmor-notices: ${{ steps.zizmor.outputs.notices }}
+          pin-status: ok
+          zizmor-status: ok
+          zizmor-errors: "0"
+          zizmor-warnings: "0"
+          zizmor-notices: "0"
+
+      - name: Check the results
+        env:
+          SECRET: ${{ steps.secret.outputs.status }}
+          SECRET_FAILED: ${{ steps.secret.outputs.scan-failed }}
+          SUPPLY: ${{ steps.supply.outputs.status }}
+          SUPPLY_FAILED: ${{ steps.supply.outputs.scan-failed }}
+          BADVERSION: ${{ steps.badversion.outputs.status }}
+          GATE: ${{ steps.gate.outcome }}
+        run: |
+          set -u
+          bad=0
+          check() {
+            if [ "$2" = "$3" ]; then
+              echo "ok    $1 = $2"
+            else
+              echo "::error::$1 is '$2', expected '$3'"
+              bad=1
+            fi
+          }
+          check "betterleaks status" "${SECRET}" error
+          check "betterleaks scan-failed" "${SECRET_FAILED}" true
+          check "bumblebee status" "${SUPPLY}" error
+          check "bumblebee scan-failed" "${SUPPLY_FAILED}" true
+          check "bumblebee bad version status" "${BADVERSION}" error
+          check "gate outcome" "${GATE}" failure
+          exit "${bad}"
 
   # The standalone scanner reusables, which use the same actions. Summary mode
   # where there is one, so they post no comments of their own here.

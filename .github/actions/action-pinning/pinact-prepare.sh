@@ -9,6 +9,11 @@
 #   CONFIG_REF   ref of the centralized .pinact.yml
 set -uo pipefail
 
+# A dangling symlink planted as .pinact.yml is removed first, so the fetched
+# file is never written through it outside the checkout.
+if [ -L .pinact.yml ] && [ ! -e .pinact.yml ]; then
+  rm -f .pinact.yml
+fi
 if [ -f .pinact.yaml ] || [ -f .pinact.yml ] || [ -f .github/pinact.yaml ] || [ -f .github/pinact.yml ]; then
   echo "Using this repo's own pinact config."
 elif [ -n "${CONFIG_REPO:-}" ]; then

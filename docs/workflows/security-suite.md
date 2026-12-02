@@ -32,7 +32,9 @@ standalone scanner reusables (`reusable-bumblebee-scan.yml`,
 `reusable-secret-leak-check.yml`, `reusable-pinact-check.yml`) use the same
 actions, so each scanner's logic exists once. Each action reports a status
 (`ok`, `warn`, `fail` or `error`) through its outputs and never decides pass or
-fail itself; the caller does. The same suite is also offered in the "New workflow" picker
+fail itself; the caller does.
+
+The same suite is also offered in the "New workflow" picker
 (`workflow-templates/security-suite.yml`) for repos that opt in manually.
 **Do not enable both on one repo**, or every default-branch pull request runs
 the suite twice.

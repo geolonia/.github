@@ -29,9 +29,9 @@ permissions:
 
 jobs:
   suite:
-    # A called reusable can only downgrade the caller's token, so grant the
-    # union the suite's jobs need; the reusable narrows each job to its own
-    # minimum.
+    # A called reusable can only downgrade the caller's token. The suite needs
+    # pull-requests: write for its comment; issues: write is kept so older
+    # suite versions, which could open a tracking issue, keep working.
     permissions:
       contents: read
       pull-requests: write
