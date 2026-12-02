@@ -100,6 +100,12 @@ jobs:
           if [ "${RESULT}" = "ok" ]; then
             echo "status=ok" >> "$GITHUB_OUTPUT"
             echo "All referenced actions are pinned, comment-matched, and meet the minimum release age."
+          elif [ "${RESULT}" != "problems" ]; then
+            # The checkout could not be prepared: blocking even in warn-only
+            # mode, since pinact did not check a known state.
+            echo "status=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::The pin check could not run (see the job log)."
+            exit 1
           elif [ "${FAIL_ON_FINDINGS}" = "true" ]; then
             echo "status=fail" >> "$GITHUB_OUTPUT"
             echo "::error::An action is unpinned, comment-mismatched, below the .pinact.yml minimum release age, or written where pinact cannot read it. Fix per the job log (Dependabot keeps pins current), then re-run."

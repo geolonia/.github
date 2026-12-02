@@ -61,6 +61,7 @@ runs:
         advanced-security: false
         annotations: true
         version: ${{ inputs.zizmor-version }}
+        token: ${{ inputs.token }}
 
     - id: counts
       if: ${{ always() }}

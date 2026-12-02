@@ -24,13 +24,14 @@ inputs:
 
 outputs:
   result:
-    description: "ok, or problems (unpinned, comment-mismatched, too young, or unread by pinact)."
-    value: ${{ steps.result.outputs.result || 'problems' }}
+    description: "ok; problems (unpinned, comment-mismatched, too young, or unread by pinact); or error (the checkout could not be prepared, so pinact did not run on a known state)."
+    value: ${{ steps.result.outputs.result || 'error' }}
 
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: prepare
+      shell: bash
       env:
         GH_TOKEN: ${{ inputs.token }}
         CONFIG_REPO: ${{ inputs.config-repo }}
@@ -51,7 +52,7 @@ runs:
 
     # Runs even when pinact failed, so both kinds of problem show at once.
     - id: coverage
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/pinact-coverage.sh"
 
@@ -59,10 +60,14 @@ runs:
       if: ${{ always() }}
       shell: bash
       env:
+        PREPARE: ${{ steps.prepare.outcome }}
         PINACT: ${{ steps.pinact.outcome }}
         COVERAGE: ${{ steps.coverage.outcome }}
       run: |
-        if [ "${PINACT}" = "success" ] && [ "${COVERAGE}" = "success" ]; then
+        if [ "${PREPARE}" != "success" ]; then
+          echo "result=error" >> "$GITHUB_OUTPUT"
+          echo "::error::The checkout could not be prepared for pinact (config or aqua cleanup failed)."
+        elif [ "${PINACT}" = "success" ] && [ "${COVERAGE}" = "success" ]; then
           echo "result=ok" >> "$GITHUB_OUTPUT"
           echo "All referenced actions are pinned, comment-matched, and meet the minimum release age."
         else

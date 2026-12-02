@@ -23,8 +23,12 @@ set -uo pipefail
 # standalone reusable both get it from here, so a bump is one edit.
 BUMBLEBEE_VERSION="${BUMBLEBEE_VERSION:-v0.1.2}"
 
+# The token is only for the release download: the scanner itself does not
+# inherit it.
+TOKEN="${GH_TOKEN:-}"
+unset GH_TOKEN
+
 out() { echo "$1" >> "$GITHUB_OUTPUT"; }
-out "version=${BUMBLEBEE_VERSION}"
 fail_scan() {
   echo "::error::$1"
   out "scan_failed=true"
@@ -33,23 +37,27 @@ fail_scan() {
   exit 0
 }
 
+# Validated before anything is written to $GITHUB_OUTPUT, so a multiline
+# value cannot add output records. The raw value is not echoed.
+if [[ ! "${BUMBLEBEE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  fail_scan "bumblebee-version is not a release tag like v1.2.3."
+fi
+out "version=${BUMBLEBEE_VERSION}"
+
 # Outside the checkout and fresh: files a pull request adds under
 # .bumblebee/ can neither join the threat catalog nor stand in for the
 # report (GHSA-qrh8-34qq-vr2c).
 DIR="${RUNNER_TEMP}/bumblebee"
-rm -rf "${DIR}"
-mkdir -p "${DIR}"
+if ! rm -rf "${DIR}" || [ -e "${DIR}" ] || ! mkdir -p "${DIR}"; then
+  fail_scan "Could not reset ${DIR}."
+fi
 FINDINGS="${DIR}/findings.ndjson"
 out "report=${FINDINGS}"
-
-if [[ ! "${BUMBLEBEE_VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  fail_scan "bumblebee-version '${BUMBLEBEE_VERSION}' is not a release tag like v1.2.3."
-fi
 
 ASSET="bumblebee_${BUMBLEBEE_VERSION#v}_linux_amd64.tar.gz"
 if ! (
   cd "${DIR}" &&
-    gh release download "${BUMBLEBEE_VERSION}" -R perplexityai/bumblebee -p "${ASSET}" -p "checksums.txt" &&
+    GH_TOKEN="${TOKEN}" gh release download "${BUMBLEBEE_VERSION}" -R perplexityai/bumblebee -p "${ASSET}" -p "checksums.txt" &&
     shasum -a 256 -c <(grep -F "${ASSET}" checksums.txt) &&
     tar -xzf "${ASSET}" &&
     ./bumblebee version

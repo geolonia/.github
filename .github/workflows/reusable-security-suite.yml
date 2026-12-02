@@ -37,9 +37,12 @@ name: "[REUSABLE] Security Suite"
 # through its outputs and never fails the job by itself. The last step posts
 # ONE consolidated comment for the whole suite and is the single gate.
 #
-# Gating: betterleaks and bumblebee findings, and a scan of any scanner that
-# did not complete, block the PR. zizmor ERROR-severity findings block the PR;
-# zizmor warnings/notices and pinact are warn-only.
+# Gating: betterleaks and bumblebee findings, a betterleaks, bumblebee or
+# zizmor scan that did not complete, and a checkout that could not be prepared
+# for pinact block the PR. zizmor ERROR-severity findings block the PR; zizmor
+# warnings/notices and pinact findings are warn-only. pinact exits non-zero
+# for findings and for its own errors alike, so a pinact run that fails is
+# reported as a warning, as before.
 #
 # Permissions: the job needs pull-requests: write for the comment. A called
 # reusable can only downgrade the caller's token, so the CALLER job's `uses:`
@@ -133,7 +136,7 @@ jobs:
           supply-total: ${{ steps.supply.outputs.total }}
           secret-status: ${{ steps.secret.outputs.status }}
           secret-total: ${{ steps.secret.outputs.total }}
-          pin-status: ${{ steps.pinact.outputs.result == 'ok' && 'ok' || 'warn' }}
+          pin-status: ${{ steps.pinact.outputs.result == 'ok' && 'ok' || (steps.pinact.outputs.result == 'problems' && 'warn' || 'error') }}
           zizmor-status: ${{ steps.zizmor.outputs.status }}
           zizmor-errors: ${{ steps.zizmor.outputs.errors }}
           zizmor-warnings: ${{ steps.zizmor.outputs.warnings }}

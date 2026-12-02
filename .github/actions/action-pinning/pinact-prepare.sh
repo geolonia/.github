@@ -7,7 +7,9 @@
 #   GH_TOKEN     token to fetch the centralized config
 #   CONFIG_REPO  owner/repo of the centralized .pinact.yml, empty disables
 #   CONFIG_REF   ref of the centralized .pinact.yml
-set -uo pipefail
+# errexit: a failed removal of an aqua config must stop here, before pinact
+# runs with it in the checkout.
+set -euo pipefail
 
 # A dangling symlink planted as .pinact.yml is removed first, so the fetched
 # file is never written through it outside the checkout.

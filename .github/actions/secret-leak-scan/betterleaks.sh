@@ -59,8 +59,10 @@ else
 fi
 echo "Diffing ${BASE_REF}..${HEAD_REF}"
 
-if [[ ! "${BETTERLEAKS_IMAGE}" =~ ^[a-z0-9./_-]+@sha256:[0-9a-f]{64}$ ]]; then
-  fail_scan "betterleaks-image '${BETTERLEAKS_IMAGE}' is not an image pinned by sha256 digest."
+# A digest is required; Docker validates the image name itself (a registry
+# with a port is fine).
+if [[ ! "${BETTERLEAKS_IMAGE}" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]; then
+  fail_scan "betterleaks-image is not an image pinned by sha256 digest."
 fi
 
 # --platform makes a wrong pin fail here with "no matching manifest" instead

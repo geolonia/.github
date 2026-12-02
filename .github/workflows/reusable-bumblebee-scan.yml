@@ -104,7 +104,9 @@ jobs:
             echo ""
             echo "### Bumblebee Supply-Chain Scan (\`${BUMBLEBEE_VERSION}\`)"
             echo ""
-            if [ "${SCAN_FAILED}" = "true" ]; then
+            # Only a completed scan writes scan-failed=false: anything else
+            # (also a skipped scan step, after a failed checkout) is an error.
+            if [ "${SCAN_FAILED}" != "false" ]; then
               echo "X Bumblebee scan failed before producing a readable report. [Workflow run](${RUN_URL})"
             elif [ "${TOTAL:-0}" = "0" ]; then
               echo "OK No exposure-catalog matches in this checkout."
@@ -172,7 +174,7 @@ jobs:
         # PR to comment on. Open one tracking issue per repo (label
         # `bumblebee-finding`), updating it idempotently via a marker
         # so re-runs don't spam.
-        if: always() && inputs.report-mode != 'summary' && github.event.pull_request.number == null && steps.findings.outputs.scan-failed != 'true' && steps.findings.outputs.total != '0'
+        if: always() && inputs.report-mode != 'summary' && github.event.pull_request.number == null && steps.findings.outputs.scan-failed == 'false' && steps.findings.outputs.total != '0'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -236,7 +238,7 @@ jobs:
           retention-days: 30
 
       - name: Fail the job if findings + fail-on-findings
-        if: always() && steps.findings.outputs.scan-failed != 'true' && steps.findings.outputs.total != '0' && inputs.fail-on-findings == true
+        if: always() && steps.findings.outputs.scan-failed == 'false' && steps.findings.outputs.total != '0' && inputs.fail-on-findings == true
         env:
           TOTAL: ${{ steps.findings.outputs.total }}
         run: |
@@ -244,7 +246,7 @@ jobs:
           exit 1
 
       - name: Surface scan-level failure
-        if: always() && steps.findings.outputs.scan-failed == 'true'
+        if: always() && steps.findings.outputs.scan-failed != 'false'
         run: |
           echo "::error::Bumblebee scan failed before producing a readable report."
           exit 1
