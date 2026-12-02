@@ -23,10 +23,10 @@ on:
   workflow_call:
     inputs:
       bumblebee-version:
-        description: "Bumblebee release tag (also the source for `threat_intel/`)."
+        description: "Bumblebee release tag (also the source for `threat_intel/`). Empty uses the version pinned in .github/actions/supply-chain-scan/bumblebee.sh."
         type: string
         required: false
-        default: "v0.1.2"
+        default: ""
       fail-on-findings:
         description: "Fail the job when exposures are matched. Set false for warn-only mode."
         type: boolean
@@ -66,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
-      status: ${{ steps.status.outputs.status }}
+      status: ${{ steps.findings.outputs.status }}
       total: ${{ steps.findings.outputs.total }}
     steps:
       - name: Checkout
@@ -74,116 +74,27 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download bumblebee binary + threat_intel
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUMBLEBEE_VERSION: ${{ inputs.bumblebee-version }}
-        run: |
-          # Outside the checkout and fresh: files a pull request adds under
-          # .bumblebee/ can neither join the threat catalog nor stand in for
-          # the report (GHSA-qrh8-34qq-vr2c).
-          rm -rf "${RUNNER_TEMP}/bumblebee"
-          mkdir -p "${RUNNER_TEMP}/bumblebee" && cd "${RUNNER_TEMP}/bumblebee"
-          ASSET="bumblebee_${BUMBLEBEE_VERSION#v}_linux_amd64.tar.gz"
-          gh release download "${BUMBLEBEE_VERSION}" \
-            -R perplexityai/bumblebee \
-            -p "${ASSET}" \
-            -p "checksums.txt"
-          shasum -a 256 -c <(grep -F "${ASSET}" checksums.txt)
-          tar -xzf "${ASSET}"
-          ./bumblebee version
-
-      - name: Run bumblebee scan
-        id: scan
-        continue-on-error: true
-        env:
-          ECOSYSTEMS: ${{ inputs.ecosystems }}
-          PROFILE: ${{ inputs.profile }}
-        run: |
-          args=(
-            scan
-            --profile "${PROFILE}"
-            --root "${GITHUB_WORKSPACE}"
-            --exposure-catalog "${RUNNER_TEMP}/bumblebee/threat_intel"
-            --findings-only
-            --output file
-            --output-file "${RUNNER_TEMP}/bumblebee/findings.ndjson"
-            --max-duration 10m
-          )
-          if [ -n "${ECOSYSTEMS}" ]; then
-            args+=(--ecosystem "${ECOSYSTEMS}")
-          fi
-          "${RUNNER_TEMP}/bumblebee/bumblebee" "${args[@]}"
-
-      - name: Count findings
+      # The scan logic is the supply-chain-scan action, shared with the
+      # Security Suite. `$/` resolves to geolonia/.github at the commit of
+      # this workflow file, whatever ref the caller used. It reports a status
+      # and never fails on findings; the steps below comment and gate.
+      - name: Scan (bumblebee)
         id: findings
-        if: always()
-        env:
-          SCAN_OUTCOME: ${{ steps.scan.outcome }}
-        run: |
-          # bumblebee exits 0 with findings too, so a failed step means the
-          # scan did not complete: an error, whatever file exists.
-          if [ "${SCAN_OUTCOME}" != "success" ] || [ ! -f "${RUNNER_TEMP}/bumblebee/findings.ndjson" ]; then
-            echo "::error::bumblebee scan failed (outcome=${SCAN_OUTCOME}) or produced no output file"
-            echo "scan_failed=true" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          # A complete scan ends with one scan_summary record. bumblebee stops at
-          # --max-duration and still exits 0 (timed_out: true), so a pull
-          # request that makes the walk slow could otherwise skip files and pass.
-          if ! jq -se '[.[] | select(.record_type == "scan_summary")]
-                       | length == 1 and .[0].status == "complete" and .[0].timed_out == false' \
-               "${RUNNER_TEMP}/bumblebee/findings.ndjson" >/dev/null 2>&1; then
-            echo "::error::bumblebee did not complete the scan (no scan_summary with status complete, or it timed out)"
-            echo "scan_failed=true" >> "$GITHUB_OUTPUT"
-            exit 1
-          fi
-          TOTAL=$(grep -c '"record_type":"finding"' "${RUNNER_TEMP}/bumblebee/findings.ndjson" || true)
-          echo "total=${TOTAL:-0}" >> "$GITHUB_OUTPUT"
-
-      - name: Compute status
-        id: status
-        if: always()
-        env:
-          SCAN_FAILED: ${{ steps.findings.outputs.scan_failed }}
-          TOTAL: ${{ steps.findings.outputs.total }}
-          FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
-        run: |
-          if [ "${SCAN_FAILED}" = "true" ]; then
-            STATUS="error"
-          elif [ "${TOTAL:-0}" = "0" ]; then
-            STATUS="ok"
-          elif [ "${FAIL_ON_FINDINGS}" = "true" ]; then
-            STATUS="fail"
-          else
-            STATUS="warn"
-          fi
-          echo "status=${STATUS}" >> "$GITHUB_OUTPUT"
-
-      - name: Emit inline annotations
-        if: always() && steps.findings.outputs.scan_failed != 'true' && steps.findings.outputs.total != '0'
-        run: |
-          # Sanitize interpolated fields (newlines, `::`) to prevent
-          # workflow-command injection from a maliciously named package.
-          grep '"record_type":"finding"' "${RUNNER_TEMP}/bumblebee/findings.ndjson" | jq -r '
-            def safe: tostring | gsub("[\r\n]"; " ") | gsub("::"; "[colon-colon]");
-            "::error file=" + ((.source_file // "(unknown)") | safe) +
-            "::Bumblebee finding: " + ((.ecosystem // "?") | safe) +
-            " package " + ((.package_name // "?") | safe) +
-            "@" + ((.version // "?") | safe) +
-            " matches catalog " + ((.catalog_id // "?") | safe) +
-            " (severity " + ((.severity // "unspecified") | safe) +
-            ", confidence " + ((.confidence // "?") | safe) + ")"
-          '
+        uses: $/.github/actions/supply-chain-scan
+        with:
+          bumblebee-version: ${{ inputs.bumblebee-version }}
+          profile: ${{ inputs.profile }}
+          ecosystems: ${{ inputs.ecosystems }}
+          fail-on-findings: ${{ inputs.fail-on-findings }}
 
       - name: Build PR comment body
         id: comment
         if: always()
         env:
-          SCAN_FAILED: ${{ steps.findings.outputs.scan_failed }}
+          SCAN_FAILED: ${{ steps.findings.outputs.scan-failed }}
           TOTAL: ${{ steps.findings.outputs.total }}
           FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
-          BUMBLEBEE_VERSION: ${{ inputs.bumblebee-version }}
+          BUMBLEBEE_VERSION: ${{ steps.findings.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           BODY_FILE="${RUNNER_TEMP}/pr-comment.md"
@@ -193,7 +104,9 @@ jobs:
             echo ""
             echo "### Bumblebee Supply-Chain Scan (\`${BUMBLEBEE_VERSION}\`)"
             echo ""
-            if [ "${SCAN_FAILED}" = "true" ]; then
+            # Only a completed scan writes scan-failed=false: anything else
+            # (also a skipped scan step, after a failed checkout) is an error.
+            if [ "${SCAN_FAILED}" != "false" ]; then
               echo "X Bumblebee scan failed before producing a readable report. [Workflow run](${RUN_URL})"
             elif [ "${TOTAL:-0}" = "0" ]; then
               echo "OK No exposure-catalog matches in this checkout."
@@ -261,13 +174,13 @@ jobs:
         # PR to comment on. Open one tracking issue per repo (label
         # `bumblebee-finding`), updating it idempotently via a marker
         # so re-runs don't spam.
-        if: always() && inputs.report-mode != 'summary' && github.event.pull_request.number == null && steps.findings.outputs.scan_failed != 'true' && steps.findings.outputs.total != '0'
+        if: always() && inputs.report-mode != 'summary' && github.event.pull_request.number == null && steps.findings.outputs.scan-failed == 'false' && steps.findings.outputs.total != '0'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           BODY_FILE: ${{ steps.comment.outputs.body_file }}
           TOTAL: ${{ steps.findings.outputs.total }}
-          BUMBLEBEE_VERSION: ${{ inputs.bumblebee-version }}
+          BUMBLEBEE_VERSION: ${{ steps.findings.outputs.version }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           MARKER="<!-- bumblebee-finding-issue-v1 -->"
@@ -325,7 +238,7 @@ jobs:
           retention-days: 30
 
       - name: Fail the job if findings + fail-on-findings
-        if: always() && steps.findings.outputs.scan_failed != 'true' && steps.findings.outputs.total != '0' && inputs.fail-on-findings == true
+        if: always() && steps.findings.outputs.scan-failed == 'false' && steps.findings.outputs.total != '0' && inputs.fail-on-findings == true
         env:
           TOTAL: ${{ steps.findings.outputs.total }}
         run: |
@@ -333,7 +246,7 @@ jobs:
           exit 1
 
       - name: Surface scan-level failure
-        if: always() && steps.findings.outputs.scan_failed == 'true'
+        if: always() && steps.findings.outputs.scan-failed != 'false'
         run: |
           echo "::error::Bumblebee scan failed before producing a readable report."
           exit 1

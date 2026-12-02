@@ -10,336 +10,134 @@ name: "[REUSABLE] Security Suite"
 #   * workflow-templates/security-suite.yml  the "New workflow" picker
 #     entry, for repos that opt in manually instead of via the ruleset.
 #
-# It fans out to the org reusable scanners plus an inline zizmor job:
+# It runs four scanners as steps of ONE job:
 #
-#   * bumblebee   supply-chain package inventory vs. threat-intel catalogs
 #   * betterleaks secret-leak gate (PR diff)
-#   * pinact      GitHub Actions SHA-pinning check
+#   * bumblebee   supply-chain package inventory vs. threat-intel catalogs
 #   * zizmor      GitHub Actions static analysis (dangerous triggers such
 #                 as pull_request_target / workflow_run with untrusted
 #                 checkout, template injection, excessive permissions,
 #                 credential persistence)
+#   * pinact      GitHub Actions SHA-pinning check
 #
-# The scanners run in report-mode: summary (they stay quiet and only expose
-# status / count outputs), and the final `report` job posts ONE consolidated
-# comment for the whole suite. So contributors see a single tidy result
-# instead of one comment per scanner.
+# One job, not one per scanner: GitHub bills every job rounded up to a full
+# minute, and each scanner takes 10 to 25 seconds. As five jobs the suite was
+# billed 5 minutes per pull request push for about one minute of work; as one
+# job it is billed about 2.
 #
-# Permissions note: a called reusable can only downgrade the caller's token,
-# never elevate it. The jobs below need pull-requests: write (to comment) and
-# issues: write (bumblebee tracking issue on non-PR triggers), so the CALLER
-# job's `uses:` must grant that union; each job here narrows to what it needs.
+# Shared actions: each scanner is a composite action in .github/actions/,
+# also used by the standalone scanner reusables, so there is one copy of the
+# scan logic. They are referenced with GitHub's self-repository syntax
+# (`uses: $/...`), which resolves to geolonia/.github at the exact commit of
+# THIS workflow file, whatever ref or SHA the caller used. So the actions
+# always match the workflow version that runs, and nothing in the checkout
+# (a pull request) can replace them.
 #
-# Gating: zizmor ERROR-severity findings block the PR (the report job exits 1
-# on them); zizmor warnings/notices are warn-only. The zizmor step itself stays
-# continue-on-error so it always emits annotations + the severity counts, and
-# the report job is the single gate. bumblebee/betterleaks are hard gates too
-# (their jobs fail on findings); pinact is warn-only in the suite.
+# Each scanner step reports a status (ok, warn, fail or error) and counts
+# through its outputs and never fails the job by itself. The last step posts
+# ONE consolidated comment for the whole suite and is the single gate.
 #
-# Pinning: the sibling scanner reusables below float on our major tag (@v1) so
-# a scanner change ships without bumping this file; the org .pinact.yml +
-# zizmor.yml exempt geolonia/* reusables at a major tag from pinning.
-# Third-party actions used inside jobs (checkout, zizmor-action) stay SHA-pinned.
-# NB: floating reusable refs are fine for the required-workflow tree. The real
-# constraint is that the `v1` tag must be a LIGHTWEIGHT tag (an annotated `v1`
-# breaks the ruleset injector). See docs/workflows/security-suite.md.
+# Gating: betterleaks and bumblebee findings, a betterleaks, bumblebee or
+# zizmor scan that did not complete, and a checkout that could not be prepared
+# for pinact block the PR. zizmor ERROR-severity findings block the PR; zizmor
+# warnings/notices and pinact findings are warn-only. pinact exits non-zero
+# for findings and for its own errors alike, so a pinact run that fails is
+# reported as a warning, as before.
+#
+# Permissions: the job needs pull-requests: write for the comment. A called
+# reusable can only downgrade the caller's token, so the CALLER job's `uses:`
+# must grant at least that. Trade-off of one job: every scanner step runs with
+# that token, where pinact and zizmor had contents: read in jobs of their own
+# (bumblebee and betterleaks already had pull-requests: write). The scanners
+# never run code from the checkout, the checkout keeps no credentials, and
+# fork and Dependabot pull requests get a read-only token whatever is granted.
+#
+# Pinning: third-party actions (checkout, upload-artifact, and inside the
+# actions zizmor-action and pinact-action) are SHA-pinned. Scanner versions
+# are pinned in the actions: bumblebee and betterleaks in their scripts,
+# zizmor as the actions-audit input default.
+# NB: the real constraint for the required-workflow tree is that the `v1` tag
+# must be a LIGHTWEIGHT tag (an annotated `v1` breaks the ruleset injector).
+# See docs/workflows/security-suite.md.
 
 on:
   workflow_call:
+    inputs:
+      post-comment:
+        description: "false only logs the summary and gates, without the PR comment. For tests in this repository, where the real suite posts the comment."
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
 
 jobs:
-  supply-chain:
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: write
-    uses: geolonia/.github/.github/workflows/reusable-bumblebee-scan.yml@v1
-    with:
-      report-mode: summary
-
-  secret-leak:
-    permissions:
-      contents: read
-      pull-requests: write
-    uses: geolonia/.github/.github/workflows/reusable-secret-leak-check.yml@v1
-    with:
-      report-mode: summary
-
-  action-pinning:
-    permissions:
-      contents: read
-    uses: geolonia/.github/.github/workflows/reusable-pinact-check.yml@v1
-    with:
-      # Warn-only in the suite: an unpinned or comment-mismatched action
-      # reports a warning row instead of blocking the PR. (pinact also
-      # falls back to the centralized .pinact.yml when the repo has none.)
-      fail-on-findings: false
-
-  actions-audit:
-    name: zizmor (GitHub Actions audit)
+  suite:
+    name: Security Suite
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      # From the SARIF count pass only (GHSA-qrh8-34qq-vr2c): "error" when it
-      # did not produce a valid report, "ok" with no findings, "warn"
-      # otherwise. The report job promotes warn to a blocking failure when
-      # the error count > 0. The action run above only adds the annotations,
-      # so its own failure (a Docker pull error, say) cannot turn into "warn".
-      status: ${{ steps.counts.outputs.valid != 'true' && 'error' || (steps.counts.outputs.total == '0' && 'ok' || 'warn') }}
-      # finding counts by severity level (error / warning / notice) from the
-      # SARIF count pass, so the summary shows the full breakdown. Computed
-      # in-job (no Checks API), same zizmor version + config as the run above.
-      errors: ${{ steps.counts.outputs.errors }}
-      warnings: ${{ steps.counts.outputs.warnings }}
-      notices: ${{ steps.counts.outputs.notices }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Ensure zizmor config
-        # Centralized ignore-list: when the repo ships no zizmor.yml, fetch
-        # the canonical one from geolonia/.github@main so org-wide accepted
-        # findings are suppressed in one place. zizmor auto-discovers a
-        # zizmor.yml at the repo root. A repo can override with its own.
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONFIG_REPO: geolonia/.github
-          CONFIG_REF: main
-        run: |
-          # A dangling symlink planted as zizmor.yml is removed first, so the
-          # fetched file is never written through it outside the checkout.
-          if [ -L zizmor.yml ] && [ ! -e zizmor.yml ]; then
-            rm -f zizmor.yml
-          fi
-          if [ -f zizmor.yml ] || [ -f zizmor.yaml ] || [ -f .github/zizmor.yml ] || [ -f .github/zizmor.yaml ]; then
-            echo "Using this repo's own zizmor config."
-          elif gh api "repos/${CONFIG_REPO}/contents/zizmor.yml?ref=${CONFIG_REF}" \
-                 -H "Accept: application/vnd.github.raw" > zizmor.yml 2>/dev/null && [ -s zizmor.yml ]; then
-            echo "::notice::No zizmor.yml in this repo; using the centralized ignore-list from ${CONFIG_REPO}@${CONFIG_REF}."
-          else
-            rm -f zizmor.yml
-            echo "No centralized zizmor config available; zizmor uses its defaults."
-          fi
-      - name: Run zizmor
-        id: zizmor
-        # Keep continue-on-error so this step always emits annotations and the
-        # job exposes the severity counts, regardless of findings. Blocking is
-        # decided by the report job, which fails the suite only on
-        # error-severity findings (warnings/notices stay non-blocking). Do NOT
-        # remove continue-on-error, or warnings/notices would block too.
-        continue-on-error: true
-        uses: zizmorcore/zizmor-action@85b2b9fb8e3325e7a23d7d0a9d7ba5ae0f999e3e # v0.7.1
-        with:
-          # SARIF upload to the security tab needs GitHub Advanced Security,
-          # which is not available on private repos without a license. Use
-          # workflow annotations instead so the job behaves identically on
-          # public, internal, and private repos.
-          advanced-security: false
-          annotations: true
-          # Pin the zizmor CLI so the inline annotations match the SARIF
-          # count pass below (which pins the same version). v0.7.1 knows
-          # 1.31.1. Bump both together (Dependabot bumps the action SHA).
-          # zizmor 1.29.0 or later is needed for workflows that use
-          # `uses: $/...`; older versions fail to load them.
-          version: "1.31.1"
-      - name: Count findings by severity
-        id: counts
-        # A second zizmor pass emitting SARIF so the summary can show the
-        # error / warning / notice breakdown. Same pinned version and the
-        # same auto-discovered zizmor.yml as the run above, so the counts
-        # match the inline annotations. Computed in-job (no Checks API).
-        # pipx is preinstalled on GitHub-hosted runners. The token is the one
-        # zizmor-action passes too, so both passes run the online audits
-        # (known-vulnerable-actions and others) and find the same issues.
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # The report goes outside the checkout, so a pull request cannot
-          # break it with a file or directory named zizmor.sarif. In SARIF mode
-          # zizmor exits 0 with findings too, so a non-zero exit, or a report
-          # without a run, means the pass failed. Then `valid` stays unset and
-          # the job status becomes "error".
-          SARIF="${RUNNER_TEMP}/zizmor.sarif"
-          rm -rf "${SARIF}"
-          pipx run --spec "zizmor==1.31.1" zizmor --persona regular --format sarif . > "${SARIF}"
-          if ! jq -e '(.runs | type == "array") and (.runs | length) >= 1' "${SARIF}" >/dev/null 2>&1; then
-            echo "::error::The zizmor SARIF count pass produced no valid report."
-            exit 1
-          fi
-          count() { jq -e --arg L "$1" '[.runs[].results[]? | select(.level == $L)] | length' "${SARIF}"; }
-          # Each count is checked: a failed count must not be written as blank
-          # (read as 0 later) next to valid=true.
-          ERRORS=$(count error) && WARNINGS=$(count warning) && NOTICES=$(count note) || exit 1
-          {
-            echo "valid=true"
-            echo "errors=${ERRORS}"
-            echo "warnings=${WARNINGS}"
-            echo "notices=${NOTICES}"
-            echo "total=$((ERRORS + WARNINGS + NOTICES))"
-          } >> "$GITHUB_OUTPUT"
-
-  report:
-    name: Security Suite summary
-    needs: [supply-chain, secret-leak, action-pinning, actions-audit]
-    # always(): report even when a check failed. Only meaningful on PRs.
-    if: always() && github.event.pull_request.number != null
-    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write # post / update the consolidated comment
     steps:
-      - name: Build and post consolidated comment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SUPPLY_STATUS: ${{ needs.supply-chain.outputs.status }}
-          SUPPLY_TOTAL: ${{ needs.supply-chain.outputs.total }}
-          SECRET_STATUS: ${{ needs.secret-leak.outputs.status }}
-          SECRET_TOTAL: ${{ needs.secret-leak.outputs.total }}
-          PIN_STATUS: ${{ needs.action-pinning.outputs.status }}
-          ZIZMOR_STATUS: ${{ needs.actions-audit.outputs.status }}
-          ZIZMOR_ERRORS: ${{ needs.actions-audit.outputs.errors }}
-          ZIZMOR_WARNINGS: ${{ needs.actions-audit.outputs.warnings }}
-          ZIZMOR_NOTICES: ${{ needs.actions-audit.outputs.notices }}
-        run: |
-          set -euo pipefail
-          MARKER="<!-- security-suite-v1 -->"
+      - name: Checkout (full history, for the PR diff scan)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-          # Map a status token (ok|warn|fail|error) to a glyph.
-          glyph() {
-            case "$1" in
-              ok) printf '✅' ;;
-              warn) printf '⚠️' ;;
-              fail) printf '❌' ;;
-              *) printf '🟠' ;;
-            esac
-          }
+      # Each scanner step reports its status through outputs; continue-on-error
+      # keeps a scanner that errors from skipping the others. The last step is
+      # the gate.
+      - name: Secrets (betterleaks)
+        id: secret
+        continue-on-error: true
+        uses: $/.github/actions/secret-leak-scan
 
-          # Default empty outputs (e.g. a job that errored before setting one)
-          # to "error" so the row is never blank.
-          SUPPLY_STATUS="${SUPPLY_STATUS:-error}"
-          SECRET_STATUS="${SECRET_STATUS:-error}"
-          PIN_STATUS="${PIN_STATUS:-error}"
-          ZIZMOR_STATUS="${ZIZMOR_STATUS:-error}"
+      - name: Supply chain (bumblebee)
+        id: supply
+        continue-on-error: true
+        uses: $/.github/actions/supply-chain-scan
 
-          msg() {
-            local status="$1" ok="$2" some="$3"
-            case "${status}" in
-              ok) echo "${ok}" ;;
-              warn|fail) echo "${some}" ;;
-              *) echo "Scan error (see run)" ;;
-            esac
-          }
+      - name: Upload scan reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-suite-${{ github.event.pull_request.number || github.run_id }}
+          path: |
+            ${{ steps.secret.outputs.report }}
+            ${{ steps.supply.outputs.report }}
+          if-no-files-found: ignore
+          retention-days: 30
 
-          SUPPLY_MSG=$(msg "${SUPPLY_STATUS}" "No exposure matches" "${SUPPLY_TOTAL:-?} match(es)")
-          SECRET_MSG=$(msg "${SECRET_STATUS}" "No secrets in diff" "${SECRET_TOTAL:-?} potential secret(s)")
-          case "${PIN_STATUS}" in
-            ok) PIN_MSG="All actions pinned" ;;
-            warn) PIN_MSG="Unpinned or mismatched (warn-only; see run)" ;;
-            fail) PIN_MSG="Unpinned or mismatched (see run)" ;;
-            *) PIN_MSG="Did not complete" ;;
-          esac
+      # zizmor-action exits non-zero with findings, so this step fails then;
+      # the status output is set either way. warn-only below error severity.
+      - name: Actions audit (zizmor)
+        id: zizmor
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: $/.github/actions/actions-audit
 
-          # zizmor is warn-only. Show the full severity breakdown (from the
-          # SARIF count pass) so errors are never understated as warnings.
-          ZE="${ZIZMOR_ERRORS:-0}"; ZW="${ZIZMOR_WARNINGS:-0}"; ZN="${ZIZMOR_NOTICES:-0}"
-          ZIZMOR_BREAKDOWN="${ZE} error(s), ${ZW} warning(s), ${ZN} notice(s) (warn-only; see annotations)"
-          if [ "${ZIZMOR_STATUS}" = "ok" ]; then
-            ZIZMOR_GLYPH="✅"; ZIZMOR_SEV="ok"; ZIZMOR_MSG="No findings"
-          elif [ "${ZIZMOR_STATUS}" != "warn" ]; then
-            # status defaulted to "error" (the actions-audit job did not
-            # publish outputs, e.g. it failed/was skipped) -> surface it as a
-            # scan error, not warning-only findings.
-            ZIZMOR_GLYPH="🟠"; ZIZMOR_SEV="error"; ZIZMOR_MSG="Scan error (see run)"
-          elif [ "${ZE}" -gt 0 ]; then
-            ZIZMOR_GLYPH="❗"; ZIZMOR_SEV="error"; ZIZMOR_MSG="${ZIZMOR_BREAKDOWN}"
-          elif [ "${ZW}" -gt 0 ] || [ "${ZN}" -gt 0 ]; then
-            ZIZMOR_GLYPH="⚠️"; ZIZMOR_SEV="warn"; ZIZMOR_MSG="${ZIZMOR_BREAKDOWN}"
-          else
-            # status=warn but counts came back 0 (e.g. the count pass failed);
-            # do not claim "no findings".
-            ZIZMOR_GLYPH="⚠️"; ZIZMOR_SEV="warn"; ZIZMOR_MSG="Findings (warn-only; see annotations)"
-          fi
+      - name: Action pinning (pinact)
+        id: pinact
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: $/.github/actions/action-pinning
 
-          # Overall callout + gate. Any error-severity condition FAILS the
-          # suite (this job exits 1 at the end): a hard gate
-          # (bumblebee/betterleaks/pinact) that failed or errored, OR a zizmor
-          # error-severity finding. Warnings and notices (incl. warn-only
-          # pinact and zizmor warning/notice findings) never block.
-          SUITE_FAILED=0
-          GATES="${SUPPLY_STATUS} ${SECRET_STATUS} ${PIN_STATUS}"
-          if printf '%s' "${GATES}" | grep -qwE "fail|error"; then
-            CALLOUT="> [!CAUTION]"$'\n'"> A required check did not pass. See the rows above and the workflow run."
-            SUITE_FAILED=1
-          elif [ "${ZIZMOR_SEV}" = "error" ]; then
-            CALLOUT="> [!CAUTION]"$'\n'"> zizmor found error-severity issues. These block this PR. Fix them, or add a justified ignore to \`zizmor.yml\`."
-            SUITE_FAILED=1
-          elif printf '%s' "${GATES}" | grep -qw "warn" || [ "${ZIZMOR_SEV}" = "warn" ]; then
-            CALLOUT="> [!WARNING]"$'\n'"> Warnings only. These do not block the PR, but please review them."
-          else
-            CALLOUT="> [!NOTE]"$'\n'"> All security checks passed."
-          fi
-
-          BODY_FILE="${RUNNER_TEMP}/suite-comment.md"
-          {
-            echo "${MARKER}"
-            echo ""
-            echo "## 🛡️ Security suite"
-            echo ""
-            echo "| Check | Result |"
-            echo "|:--|:--|"
-            echo "| $(glyph "${SUPPLY_STATUS}") Supply chain · \`bumblebee\` | ${SUPPLY_MSG} |"
-            echo "| $(glyph "${SECRET_STATUS}") Secrets · \`betterleaks\` | ${SECRET_MSG} |"
-            echo "| $(glyph "${PIN_STATUS}") Action pinning · \`pinact\` | ${PIN_MSG} |"
-            echo "| ${ZIZMOR_GLYPH} Actions audit · \`zizmor\` | ${ZIZMOR_MSG} |"
-            echo ""
-            echo "${CALLOUT}"
-            echo ""
-            echo "<sub>Updated for \`${HEAD_SHA:0:7}\` · <a href=\"${RUN_URL}\">workflow run</a></sub>"
-          } > "${BODY_FILE}"
-
-          # Find a prior consolidated comment by its marker. Reads work even
-          # with the read-only token on fork PRs, so this lookup is strict:
-          # an empty result means "no match" (jq's // empty), but a real
-          # API/auth failure exits non-zero and fails the job (set -e) rather
-          # than being masked into a duplicate post. Note: gh's --slurp is
-          # incompatible with --jq, so use plain --paginate + .[].
-          EXISTING=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" \
-            --paginate \
-            --jq "[.[] | select(.body | startswith(\"${MARKER}\"))] | .[0].id // empty")
-
-          # Posting is best-effort: PRs from forks (and Dependabot) get a
-          # read-only GITHUB_TOKEN regardless of the permissions block, so the
-          # write 403s. Warn instead of failing the whole suite; zizmor
-          # findings still surface as inline annotations.
-          if [ -n "${EXISTING}" ]; then
-            if gh api -X PATCH "repos/${REPO}/issues/comments/${EXISTING}" \
-                 -f body="$(cat "${BODY_FILE}")" >/dev/null; then
-              echo "Updated consolidated comment (#${EXISTING})."
-            else
-              echo "::warning::Could not update the consolidated comment (read-only token on a fork PR?)."
-            fi
-          else
-            if gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body-file "${BODY_FILE}" >/dev/null; then
-              echo "Posted consolidated comment."
-            else
-              echo "::warning::Could not post the consolidated comment (read-only token on a fork PR?)."
-            fi
-          fi
-
-          # Gate LAST, after the comment is posted, so the result is always
-          # visible even when the suite fails. Comment-post failures (fork /
-          # read-only token) are warn-only above and do not affect this.
-          if [ "${SUITE_FAILED}" = "1" ]; then
-            echo "::error::Security Suite: error-severity findings block this PR. See the summary comment and the rows above."
-            exit 1
-          fi
+      # Warn-only in the suite: an unpinned or comment-mismatched action
+      # reports a warning row instead of blocking the PR.
+      - name: Summary comment and gate
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/security-suite-report
+        with:
+          post-comment: ${{ inputs.post-comment }}
+          supply-status: ${{ steps.supply.outputs.status }}
+          supply-total: ${{ steps.supply.outputs.total }}
+          secret-status: ${{ steps.secret.outputs.status }}
+          secret-total: ${{ steps.secret.outputs.total }}
+          pin-status: ${{ steps.pinact.outputs.result == 'ok' && 'ok' || (steps.pinact.outputs.result == 'problems' && 'warn' || 'error') }}
+          zizmor-status: ${{ steps.zizmor.outputs.status }}
+          zizmor-errors: ${{ steps.zizmor.outputs.errors }}
+          zizmor-warnings: ${{ steps.zizmor.outputs.warnings }}
+          zizmor-notices: ${{ steps.zizmor.outputs.notices }}

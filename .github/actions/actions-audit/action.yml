@@ -1,0 +1,72 @@
+name: "GitHub Actions audit (zizmor)"
+description: >-
+  Run zizmor on the checkout's workflows: inline annotations, plus a SARIF
+  pass that counts findings by severity and reports a status. Used by the
+  Security Suite. The action itself fails when zizmor-action does (with
+  findings, or on an error); the status output is set either way, so call
+  it with continue-on-error and read the outputs.
+
+inputs:
+  zizmor-version:
+    description: "zizmor CLI version, for the annotations and the count pass. 1.29.0 or later loads workflows that use `uses: $/...`."
+    required: false
+    default: "1.31.1"
+  config-repo:
+    description: "owner/repo of the centralized zizmor.yml, used when the repo has none."
+    required: false
+    default: "geolonia/.github"
+  config-ref:
+    description: "Ref of the centralized zizmor.yml."
+    required: false
+    default: "main"
+  token:
+    description: "Token for the centralized config and zizmor's online audits."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: "ok, warn (findings), or error (no valid report)."
+    value: ${{ steps.counts.outputs.status || 'error' }}
+  errors:
+    description: "Number of error-severity findings."
+    value: ${{ steps.counts.outputs.errors }}
+  warnings:
+    description: "Number of warning-severity findings."
+    value: ${{ steps.counts.outputs.warnings }}
+  notices:
+    description: "Number of notice-severity findings."
+    value: ${{ steps.counts.outputs.notices }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        CONFIG_REPO: ${{ inputs.config-repo }}
+        CONFIG_REF: ${{ inputs.config-ref }}
+      run: bash "${GITHUB_ACTION_PATH}/zizmor-config.sh"
+
+    # Only adds the inline annotations. The status comes from the count pass
+    # below, so a failure here (a Docker pull error, say) cannot turn into
+    # "warn".
+    - id: annotate
+      uses: zizmorcore/zizmor-action@85b2b9fb8e3325e7a23d7d0a9d7ba5ae0f999e3e # v0.7.1
+      with:
+        # SARIF upload to the security tab needs GitHub Advanced Security,
+        # which is not available on private repos without a license. Use
+        # workflow annotations instead so the step behaves identically on
+        # public, internal, and private repos.
+        advanced-security: false
+        annotations: true
+        version: ${{ inputs.zizmor-version }}
+        token: ${{ inputs.token }}
+
+    - id: counts
+      if: ${{ always() }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        ZIZMOR_VERSION: ${{ inputs.zizmor-version }}
+      run: bash "${GITHUB_ACTION_PATH}/zizmor-count.sh"

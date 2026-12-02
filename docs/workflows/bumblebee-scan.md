@@ -39,7 +39,7 @@ configurations and editor / browser extensions in the repo checkout.
 
 | Input | Default | Purpose |
 | --- | --- | --- |
-| `bumblebee-version` | `v0.1.2` | Upstream release tag. Also the source for the `threat_intel/` catalog. |
+| `bumblebee-version` | (pinned) | Upstream release tag. Also the source for the `threat_intel/` catalog. Empty uses the version pinned in `.github/actions/supply-chain-scan/bumblebee.sh` (currently `v0.1.2`). |
 | `fail-on-findings` | `true` | Set to `false` for warn-only mode while triaging. |
 | `ecosystems` | (all) | Comma-separated list to scope the scan, for example `npm,mcp`. |
 | `profile` | `project` | One of `baseline`, `project`, or `deep`. |

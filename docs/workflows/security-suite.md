@@ -1,7 +1,7 @@
 # Security Suite
 
-Geolonia's consolidated per-PR security gate. One workflow fans out to four
-scanners and posts a single "Security suite" PR comment:
+Geolonia's consolidated per-PR security gate. One workflow runs four scanners
+in a single job and posts a single "Security suite" PR comment:
 
 - **bumblebee** - supply-chain package inventory vs. threat-intel catalogs
 - **betterleaks** - secret-leak gate on the PR diff
@@ -18,9 +18,23 @@ that points at:
 geolonia/.github/.github/workflows/security-suite.yml@refs/tags/v1
 ```
 
-`security-suite.yml` is a thin caller of `reusable-security-suite.yml`, which
-calls the scanner reusables, all pinned to `@v1` so a suite change ships with
-no per-caller bump. The same suite is also offered in the "New workflow" picker
+`security-suite.yml` is a thin caller of `reusable-security-suite.yml` at `@v1`,
+so a suite change ships with no per-caller bump. The reusable runs the four
+scanners as steps of **one job**, one composite action per scanner under
+`.github/actions/`. GitHub bills every job rounded up to a full minute and each
+scanner takes 10 to 25 seconds, so one job is billed about 2 minutes per pull
+request push where one job per scanner was billed 5.
+
+The actions are referenced with GitHub's self-repository syntax
+(`uses: $/.github/actions/...`), which resolves to `geolonia/.github` at the
+commit of the workflow file that runs, whatever ref or SHA its caller used. The
+standalone scanner reusables (`reusable-bumblebee-scan.yml`,
+`reusable-secret-leak-check.yml`, `reusable-pinact-check.yml`) use the same
+actions, so each scanner's logic exists once. Each action reports a status
+(`ok`, `warn`, `fail` or `error`) through its outputs and never decides pass or
+fail itself; the caller does.
+
+The same suite is also offered in the "New workflow" picker
 (`workflow-templates/security-suite.yml`) for repos that opt in manually.
 **Do not enable both on one repo**, or every default-branch pull request runs
 the suite twice.
@@ -119,9 +133,11 @@ The suite fails (red required check) on **error-severity** findings, and warns
 | zizmor | an **error-severity** finding (high) | warnings + notices |
 | pinact | (never - warn-only in the suite) | unpinned / mismatched pins |
 
-zizmor's job stays `continue-on-error` so it always emits annotations and the
-error/warning/notice counts; the `report` job is the single gate and exits 1
-only when there is an error-severity finding (or a hard-gate failure). To
+Every scanner step is `continue-on-error`, so one scanner that errors does not
+skip the others, and each always reports its status and counts; the last step
+(the `security-suite-report` action) is the single gate and exits 1 only when
+there is an error-severity finding, a hard-gate finding, or a scan that did not
+complete. To
 accept a specific zizmor finding, add a justified ignore to `zizmor.yml` rather
 than turning the gate off.
 
@@ -213,8 +229,11 @@ each `vX.Y.Z` push. If the release tag is **annotated** (`git tag -a`), a naive
 Because everything floats on `@v1`, a suite or scanner change is a **single
 release**, no chain-bump:
 
-1. Edit the reusable (`reusable-security-suite.yml` or a scanner reusable),
-   open a PR, merge.
+1. Edit the reusable (`reusable-security-suite.yml` or a scanner reusable) or
+   a scanner action under `.github/actions/`, open a PR, merge. A PR that
+   changes an action runs `test-security-actions.yml`, which runs the actions
+   from the PR's own commit in the suite's one-job layout against this
+   repository.
 2. Cut a `vX.Y.Z` tag on `main` (lightweight). The release workflow moves `v1`
    (lightweight, per the peel above); every consumer on `@v1` picks it up.
 

@@ -5,7 +5,12 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # / covers .github/workflows; the Security Suite scanner actions under
+    # .github/actions/ pin third-party actions too (zizmor-action,
+    # pinact-action), so list them as well.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     # Defer brand-new releases (the GitHub Actions analog of pnpm's
