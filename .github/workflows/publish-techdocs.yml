@@ -21,7 +21,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: geolonia/.github/.github/workflows/reusable-backstage-techdocs.yml@1840b3e7f0fc1c37e391295ccf7067567bbb676d # v1.40.0
+    uses: geolonia/.github/.github/workflows/reusable-backstage-techdocs.yml@3b8c1453ab1ac38608b5c402a84cf01a866d3dc9 # v1.44.0
     # Pass only the secrets the reusable declares, not `secrets: inherit`
     # (zizmor secrets-inherit). Both are optional (empty when unset).
     secrets:
