@@ -36,7 +36,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: geolonia/.github/.github/workflows/reusable-backstage-techdocs.yml@248bb3dfce46a530209fe75f8fdad174a2a852f5 # v1.43.6
+    uses: geolonia/.github/.github/workflows/reusable-backstage-techdocs.yml@3b8c1453ab1ac38608b5c402a84cf01a866d3dc9 # v1.44.0
     secrets:
       AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
       TECHDOCS_AWS_ACCOUNT_ID: ${{ secrets.TECHDOCS_AWS_ACCOUNT_ID }}
