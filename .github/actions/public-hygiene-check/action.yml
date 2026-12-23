@@ -1,0 +1,33 @@
+name: "Public repository hygiene check"
+description: >-
+  In a public repository, look for internal names in what a pull request adds:
+  AWS account ids, internal hostnames, 1Password references and private
+  repositories. Warn-only, never fails on findings. Does nothing in a private
+  repository. Needs a full-history checkout (fetch-depth: 0) in the workspace.
+
+inputs:
+  token:
+    description: "Token to look up whether a mentioned repository is public. It needs no access to private repositories."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  status:
+    description: "ok, warn, skip (private repository) or error (the check did not complete)."
+    value: ${{ steps.check.outputs.status }}
+  total:
+    description: "Number of places found."
+    value: ${{ steps.check.outputs.total }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # -I: nothing in the checkout can be imported as a Python module.
+      run: python3 -I "${GITHUB_ACTION_PATH}/hygiene.py"

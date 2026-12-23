@@ -117,6 +117,49 @@ jobs:
           check "gate outcome" "${GATE}" failure
           exit "${bad}"
 
+  # The hygiene check on a throwaway commit that adds internal names.
+  hygiene:
+    name: Public repository hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        run: python3 .github/actions/public-hygiene-check/test_hygiene.py
+
+      - name: Findings are counted, and a private repository is skipped
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          check="${PWD}/.github/actions/public-hygiene-check/hygiene.py"
+          cd "$(mktemp -d)"
+          git init -q .
+          git config user.name test
+          git config user.email test@example.com
+          git commit -q --allow-empty -m base
+          # A repository name that does not exist looks like a private one.
+          # Put together from parts, so that the check does not find it in this file.
+          printf 'account 2109%s\nsee %s/no-such-repository and geolonia/.github\n' \
+            87654321 "${GITHUB_REPOSITORY_OWNER}" > notes.md
+          git add notes.md
+          git commit -q -m change
+          echo '{"pull_request": {"title": "t", "body": null}}' > event.json
+          export GITHUB_EVENT_PATH="${PWD}/event.json"
+          BASE_SHA="$(git rev-parse HEAD~1)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          export BASE_SHA HEAD_SHA
+          REPO_PRIVATE=false GITHUB_OUTPUT="${PWD}/public" python3 -I "${check}"
+          REPO_PRIVATE=true GITHUB_OUTPUT="${PWD}/private" python3 -I "${check}"
+          printf 'status=warn\ntotal=2\n' | diff - public
+          printf 'status=skip\ntotal=0\n' | diff - private
+
   # The standalone scanner reusables, which use the same actions. Summary mode
   # where there is one, so they post no comments of their own here.
   standalone-secret-leak:

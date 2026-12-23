@@ -1,12 +1,13 @@
 # Security Suite
 
-Geolonia's consolidated per-PR security gate. One workflow runs four scanners
+Geolonia's consolidated per-PR security gate. One workflow runs these checks
 in a single job and posts a single "Security suite" PR comment:
 
 - **bumblebee** - supply-chain package inventory vs. threat-intel catalogs
 - **betterleaks** - secret-leak gate on the PR diff
 - **pinact** - GitHub Actions SHA-pinning check
 - **zizmor** - GitHub Actions static analysis
+- **hygiene** - public repositories only: internal names in the pull request
 
 ## How it is enforced
 
@@ -19,8 +20,8 @@ geolonia/.github/.github/workflows/security-suite.yml@refs/tags/v1
 ```
 
 `security-suite.yml` is a thin caller of `reusable-security-suite.yml` at `@v1`,
-so a suite change ships with no per-caller bump. The reusable runs the four
-scanners as steps of **one job**, one composite action per scanner under
+so a suite change ships with no per-caller bump. The reusable runs the
+checks as steps of **one job**, one composite action per check under
 `.github/actions/`. GitHub bills every job rounded up to a full minute and each
 scanner takes 10 to 25 seconds, so one job is billed about 2 minutes per pull
 request push where one job per scanner was billed 5.
@@ -132,6 +133,7 @@ The suite fails (red required check) on **error-severity** findings, and warns
 | betterleaks | a secret is found in the PR diff | - |
 | zizmor | an **error-severity** finding (high) | warnings + notices |
 | pinact | (never - warn-only in the suite) | unpinned / mismatched pins |
+| hygiene | (never - warn-only) | internal names, public repositories only |
 
 Every scanner step is `continue-on-error`, so one scanner that errors does not
 skip the others, and each always reports its status and counts; the last step
@@ -140,6 +142,30 @@ there is an error-severity finding, a hard-gate finding, or a scan that did not
 complete. To
 accept a specific zizmor finding, add a justified ignore to `zizmor.yml` rather
 than turning the gate off.
+
+## Internal names in public repositories
+
+What is pushed to a public repository stays public, also after it is deleted. In
+a public repository the `public-hygiene-check` action therefore looks for these
+in the lines a pull request adds, its commit messages, its title and its
+description:
+
+- AWS account ids, alone or in an ARN (the example ids of the AWS documentation
+  are fine)
+- internal hostnames: every subdomain of our domain that is not in the
+  `PUBLIC_HOSTS` list in `hygiene.py`, and RDS, ELB, ElastiCache and EC2 hosts
+- 1Password `op://` references
+- repositories of the organization that are not public, also in links to their
+  issues and pull requests
+
+There is no list of private repositories in the code, because that list would be
+the leak. The check looks up each repository a pull request mentions and reports
+the ones it cannot see. A repository written without the owner is not found.
+
+It only warns. An annotation names the file and line but not the text. If it is a
+real one, reword it, and remember that the earlier commits of the pull request are
+public too: rotate a credential, and squash or rewrite the branch for the rest. If
+it is wrong for a public host, add the host to `PUBLIC_HOSTS`.
 
 ## Enrolling a repository: harden first, then enroll, then re-trigger
 

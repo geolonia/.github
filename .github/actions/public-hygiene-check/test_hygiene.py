@@ -1,0 +1,86 @@
+"""Tests for hygiene.py. Run: python3 test_hygiene.py
+
+Values that the check reports are put together from parts here, so that this
+file does not trip it.
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hygiene  # noqa: E402
+
+ORG = "geolonia"
+ACCOUNT = "2109" + "8765" + "4321"
+PUBLIC = {ORG + "/.github", ORG + "/embed"}
+
+
+def kinds(text):
+    findings, _ = hygiene.find([("x", text)], ORG, lambda r: r in PUBLIC)
+    return [kind for _, kind in findings]
+
+
+class Lines(unittest.TestCase):
+    def test_reported(self):
+        for text, kind in [
+            ("arn:aws:iam::" + ACCOUNT + ":role/deploy", "an AWS account id"),
+            (ACCOUNT + ".dkr.ecr.ap-northeast-1.amazonaws.com/app", "an AWS account id"),
+            ("account: '" + ACCOUNT + "'", "an AWS account id"),
+            ("https://portal.inside." + hygiene.DOMAIN + "/x", "an internal hostname"),
+            ("db.abc.ap-northeast-1.rds" + ".amazonaws.com", "an internal hostname"),
+            ("KEY=op:" + "//team/item/field", "a 1Password reference"),
+            ("see " + ORG + "/hidden#12", "a repository that is not public"),
+            ("(" + ORG + "/hidden)", "a repository that is not public"),
+            ("https://github.com/" + ORG + "/hidden/pull/3", "a repository that is not public"),
+            ("git@github.com:" + ORG + "/hidden.git", "a repository that is not public"),
+        ]:
+            with self.subTest(text):
+                self.assertEqual(kinds(text), [kind])
+
+    def test_not_reported(self):
+        for text in [
+            "arn:aws:iam::123456789012:role/example",
+            "arn:aws:s3:::bucket",
+            "id: " + ACCOUNT,
+            "account 139.7" + ACCOUNT,
+            "https://docs." + hygiene.DOMAIN + "/ and https://" + hygiene.DOMAIN,
+            "https://a.tiles." + hygiene.DOMAIN + "/1/2/3",
+            "someone@" + hygiene.DOMAIN,
+            "op://<vault>/<item>",
+            "op://${VAULT}/item",
+            "uses: " + ORG + "/.github/.github/workflows/x.yml@v1",
+            "https://github.com/" + ORG + "/embed.",
+            "@" + ORG + "/hidden is a team or a package",
+            "owner: group:" + ORG + "/hidden",
+            "other/" + ORG + "/hidden",
+        ]:
+            with self.subTest(text):
+                self.assertEqual(kinds(text), [])
+
+    def test_failed_lookup_is_not_a_finding(self):
+        findings, failed = hygiene.find([("x", ORG + "/hidden")], ORG, lambda r: None)
+        self.assertEqual((findings, failed), ([], 1))
+
+
+class Diff(unittest.TestCase):
+    def test_only_added_lines_with_their_numbers(self):
+        diff = "\n".join([
+            "diff --git a/a.md b/a.md", "--- a/a.md", "+++ b/a.md",
+            "@@ -3 +3,2 @@ heading", "-old", "+new", "+++ looks like a header",
+            "@@ -9,0 +11 @@", "+last",
+            "diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml", "--- a/pnpm-lock.yaml",
+            "+++ b/pnpm-lock.yaml", "@@ -1 +1 @@", "-a", "+b",
+            "diff --git a/gone b/gone", "--- a/gone", "+++ /dev/null",
+            "@@ -1 +0,0 @@", "-x",
+        ])
+        self.assertEqual(list(hygiene.added_lines(diff)), [
+            ("a.md", 3, "new"), ("a.md", 4, "++ looks like a header"), ("a.md", 11, "last"),
+        ])
+
+    def test_file_names_cannot_inject_a_workflow_command(self):
+        self.assertEqual(hygiene.escape("a,b:c\n%", True), "a%2Cb%3Ac%0A%25")
+
+
+if __name__ == "__main__":
+    unittest.main()
