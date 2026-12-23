@@ -87,7 +87,7 @@ elif [ "${ZIZMOR_SEV}" = "error" ]; then
   CALLOUT="> [!CAUTION]"$'\n'"> zizmor found error-severity issues. These block this PR. Fix them, or add a justified ignore to \`zizmor.yml\`."
   SUITE_FAILED=1
 elif printf '%s' "${GATES}" | grep -qw "warn" || [ "${ZIZMOR_SEV}" = "warn" ] ||
-  [ "${HYGIENE_STATUS:-}" = "warn" ]; then
+  printf '%s' "${HYGIENE_STATUS:-}" | grep -qwE "warn|error"; then
   CALLOUT="> [!WARNING]"$'\n'"> Warnings only. These do not block the PR, but please review them."
 else
   CALLOUT="> [!NOTE]"$'\n'"> All security checks passed."

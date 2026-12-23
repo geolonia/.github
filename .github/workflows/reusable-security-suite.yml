@@ -132,6 +132,9 @@ jobs:
       # Does nothing in a private repository. Never blocks (see Gating above).
       - name: Public repository hygiene
         id: hygiene
+        # A step that runs into this fails, which continue-on-error allows. The
+        # job's own timeout would block the pull request.
+        timeout-minutes: 5
         if: ${{ !cancelled() }}
         continue-on-error: true
         uses: $/.github/actions/public-hygiene-check

@@ -22,9 +22,15 @@ import os
 import re
 import subprocess
 import sys
+import time
+
+# The patterns run over whatever a pull request contains, a minified file on one
+# line included, so each must be linear: start at a boundary, no nested repeats.
+# re.ASCII: Japanese text has no spaces, so a kana next to a name is a boundary.
 
 DOMAIN = "geolonia.com"
-# First label before the domain. Everything else counts as internal.
+# Labels before the domain, besides single letters (a.tiles). A host with any
+# other label counts as internal.
 PUBLIC_HOSTS = {
     "api", "app", "assets", "blog", "cdn", "console", "docs", "glyphs",
     "sprites", "status", "support", "tile", "tiles", "tileserver", "www",
@@ -42,16 +48,21 @@ ACCOUNT_CERTAIN = re.compile(
 )
 # Elsewhere only next to a word like "account": map data and timestamps are
 # full of twelve-digit numbers.
-ACCOUNT_BARE = re.compile(r"(?<![\w.-])(\d{12})(?![\w.-])")
+ACCOUNT_BARE = re.compile(r"(?<![\w.-])(\d{12})(?![\w-]|\.\w)", re.A)
 ACCOUNT_WORD = re.compile(r"aws|account|iam\b|\brole|アカウント", re.I)
 
 HOST = re.compile(
-    r"(?<![\w.-])((?:[a-z0-9_-]+\.)+)" + re.escape(DOMAIN) + r"(?![\w-]|\.\w)", re.I
+    r"(?<![\w.-])((?:[a-z0-9_-]+\.)+)" + re.escape(DOMAIN) + r"(?![\w-]|\.\w)", re.I | re.A
 )
 AWS_HOST = re.compile(
-    r"[\w-]+\.(?:rds|elb|cache)\.amazonaws\.com|[\w-]+\.compute\.internal", re.I
+    r"(?<![\w-])[\w-]+\.(?:(?:rds|elb|cache)\.amazonaws\.com|compute\.internal)", re.I | re.A
 )
 OP_REFERENCE = re.compile(r"\bop://[^\s/<>{}$\"'`]+/[^\s/<>{}$\"'`]+", re.I)
+
+# Bounds for a change that mentions very many repositories: the job token has an
+# hourly limit that the rest of the suite needs too.
+MAX_LOOKUPS = 50
+LOOKUP_SECONDS = 60
 
 # Lock files hold hashes and numbers, and nobody writes them by hand.
 SKIP_FILES = re.compile(
@@ -65,9 +76,10 @@ def repository_pattern(owner):
     npm package), `group:owner/name` (the catalog) or a longer path."""
     owner = re.escape(owner)
     return re.compile(
-        r"(?:(?:github\.com|githubusercontent\.com)[/:](?:repos/)?|(?<![\w@:/.-]))"
+        r"(?:(?:github\.com|githubusercontent\.com)[/:](?:repos/)?|(?<![\w@/.-])"
+        r"(?<!group:)(?<!user:)(?<!team:)(?<!component:)(?<!system:)(?<!resource:))"
         + owner + r"/([A-Za-z0-9_.-]*[A-Za-z0-9_-])",
-        re.I,
+        re.I | re.A,
     )
 
 
@@ -79,8 +91,8 @@ def scan_line(text, repositories):
         accounts += ACCOUNT_BARE.findall(text)
     if any(account not in EXAMPLE_ACCOUNTS for account in accounts):
         kinds.append("an AWS account id")
-    hosts = [m.group(1).rstrip(".").split(".")[-1].lower() for m in HOST.finditer(text)]
-    if any(host not in PUBLIC_HOSTS for host in hosts) or AWS_HOST.search(text):
+    labels = {x for m in HOST.finditer(text) for x in m.group(1).lower().split(".") if x[1:]}
+    if labels - PUBLIC_HOSTS or AWS_HOST.search(text):
         kinds.append("an internal hostname")
     if OP_REFERENCE.search(text):
         kinds.append("a 1Password reference")
@@ -97,6 +109,9 @@ def added_lines(diff):
         elif header and line.startswith("+++ "):
             # git ends a name that has a space with a tab.
             name = line[4:].rstrip("\t")
+            if name.startswith('"'):
+                name = name[1:-1].encode().decode("unicode_escape")
+                name = name.encode("latin-1", "replace").decode("utf-8", "replace")
             path = name[2:] if name.startswith("b/") else None
         elif line.startswith("@@ "):
             header = False
@@ -114,10 +129,13 @@ def git(*args):
 
 def is_public(repository):
     """True, False, or None when the lookup itself failed."""
-    result = subprocess.run(
-        ["gh", "api", "repos/" + repository, "--jq", ".visibility"],
-        capture_output=True, text=True, timeout=30,
-    )
+    try:
+        result = subprocess.run(
+            ["gh", "api", "repos/" + repository, "--jq", ".visibility"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     if result.returncode == 0:
         return result.stdout.strip() == "public"
     return False if "HTTP 404" in result.stderr else None
@@ -134,8 +152,10 @@ def find(places, owner, lookup):
         for name in sorted(names):
             mentions.setdefault(name.lower(), []).append(place)
     failed = 0
-    for name, where in mentions.items():
-        public = lookup(owner + "/" + name)
+    deadline = time.monotonic() + LOOKUP_SECONDS
+    for number, (name, where) in enumerate(mentions.items()):
+        in_bounds = number < MAX_LOOKUPS and time.monotonic() < deadline
+        public = lookup(owner + "/" + name) if in_bounds else None
         if public is None:
             failed += 1
         elif not public:
@@ -185,13 +205,15 @@ def main():
         advice = "This repository is public: describe it in general terms instead."
         if isinstance(place, tuple):
             path, line = place
-            print("::warning file=%s,line=%d::Looks like %s. %s"
-                  % (escape(path, True), line, kind, advice))
+            # The place is in the text too: the log shows only the text, and
+            # GitHub shows no more than ten annotations per step.
+            print("::warning file=%s,line=%d::%s:%d looks like %s. %s"
+                  % (escape(path, True), line, escape(path), line, kind, advice))
         else:
             print("::warning::%s contains what looks like %s. %s"
                   % (place[0].upper() + place[1:], kind, advice))
     if failed:
-        print("::warning::%d repositories could not be looked up." % failed)
+        print("::warning::%d mentioned repositories were not looked up." % failed)
     print("%d finding(s)." % len(findings))
     write_output("warn" if findings else "error" if failed else "ok", len(findings))
     return None

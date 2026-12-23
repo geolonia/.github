@@ -6,6 +6,7 @@ file does not trip it.
 
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +31,12 @@ class Lines(unittest.TestCase):
             ("https://portal.inside." + hygiene.DOMAIN + "/x", "an internal hostname"),
             ("db.abc.ap-northeast-1.rds" + ".amazonaws.com", "an internal hostname"),
             ("KEY=op:" + "//team/item/field", "a 1Password reference"),
+            ("AWSアカウントは" + ACCOUNT, "an AWS account id"),
+            ("The AWS account is " + ACCOUNT + ".", "an AWS account id"),
+            ("詳細はportal." + hygiene.DOMAIN + "を参照", "an internal hostname"),
+            ("https://inside.app." + hygiene.DOMAIN, "an internal hostname"),
+            ("詳細は" + ORG + "/hiddenです", "a repository that is not public"),
+            ("repo:" + ORG + "/hidden:ref:refs/heads/main", "a repository that is not public"),
             ("see " + ORG + "/hidden#12", "a repository that is not public"),
             ("(" + ORG + "/hidden)", "a repository that is not public"),
             ("https://github.com/" + ORG + "/hidden/pull/3", "a repository that is not public"),
@@ -62,6 +69,18 @@ class Lines(unittest.TestCase):
         findings, failed = hygiene.find([("x", ORG + "/hidden")], ORG, lambda r: None)
         self.assertEqual((findings, failed), ([], 1))
 
+    def test_lookups_are_bounded(self):
+        calls = []
+        text = " ".join(ORG + "/r%d" % i for i in range(hygiene.MAX_LOOKUPS + 7))
+        _, failed = hygiene.find([("x", text)], ORG, lambda r: calls.append(r) or True)
+        self.assertEqual((len(calls), failed), (hygiene.MAX_LOOKUPS, 7))
+
+    def test_a_very_long_line_is_quick(self):
+        start = time.monotonic()
+        for part in ["a", "a.", "a-", "1", ORG + "/", "arn:aws", "op:" + "//", "aws "]:
+            kinds(part * (1_000_000 // len(part)))
+        self.assertLess(time.monotonic() - start, 20)
+
 
 class Diff(unittest.TestCase):
     def test_only_added_lines_with_their_numbers(self):
@@ -77,6 +96,11 @@ class Diff(unittest.TestCase):
         self.assertEqual(list(hygiene.added_lines(diff)), [
             ("a.md", 3, "new"), ("a.md", 4, "++ looks like a header"), ("a.md", 11, "last"),
         ])
+
+    def test_quoted_file_name(self):
+        diff = '\n'.join(['diff --git "a/x" "b/x"', "--- /dev/null",
+                          '+++ "b/日本 \\"q\\".md"', "@@ -0,0 +1 @@", "+new"])
+        self.assertEqual(list(hygiene.added_lines(diff)), [('日本 "q".md', 1, "new")])
 
     def test_file_names_cannot_inject_a_workflow_command(self):
         self.assertEqual(hygiene.escape("a,b:c\n%", True), "a%2Cb%3Ac%0A%25")
