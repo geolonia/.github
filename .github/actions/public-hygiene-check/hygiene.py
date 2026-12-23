@@ -44,20 +44,23 @@ EXAMPLE_ACCOUNTS = {
 }
 # In an ARN or an ECR host twelve digits are an account id.
 ACCOUNT_CERTAIN = re.compile(
-    r"arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12})\b|\b(\d{12})\.dkr\.ecr\."
+    r"arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:(\d{12})\b|\b(\d{12})\.dkr\.ecr\.", re.A
 )
 # Elsewhere only next to a word like "account": map data and timestamps are
 # full of twelve-digit numbers.
 ACCOUNT_BARE = re.compile(r"(?<![\w.-])(\d{12})(?![\w-]|\.\w)", re.A)
-ACCOUNT_WORD = re.compile(r"aws|account|iam\b|\brole|アカウント", re.I)
+ACCOUNT_WORD = re.compile(
+    r"(?<![a-z])(?:aws|iam)(?![a-z])|account|(?<![a-z])role|アカウント", re.I | re.A
+)
 
 HOST = re.compile(
     r"(?<![\w.-])((?:[a-z0-9_-]+\.)+)" + re.escape(DOMAIN) + r"(?![\w-]|\.\w)", re.I | re.A
 )
 AWS_HOST = re.compile(
-    r"(?<![\w-])[\w-]+\.(?:(?:rds|elb|cache)\.amazonaws\.com|compute\.internal)", re.I | re.A
+    r"(?<![\w-])[\w-]+\.(?:(?:rds|cache|elb(?:\.[a-z0-9-]+)?)\.amazonaws\.com|compute\.internal)",
+    re.I | re.A,
 )
-OP_REFERENCE = re.compile(r"\bop://[^\s/<>{}$\"'`]+/[^\s/<>{}$\"'`]+", re.I)
+OP_REFERENCE = re.compile(r"\bop://[^\s/<>{}$\"'`]+/[^\s/<>{}$\"'`]+", re.I | re.A)
 
 # Bounds for a change that mentions very many repositories: the job token has an
 # hourly limit that the rest of the suite needs too.
@@ -120,6 +123,11 @@ def added_lines(diff):
             if path and not SKIP_FILES.search(path):
                 yield path, number, line[1:]
             number += 1
+
+
+def binary_files(numstat):
+    """Files whose content git doesn't show, so that nobody takes them for checked."""
+    return [line[4:] for line in numstat.split("\n") if line.startswith("-\t-\t")]
 
 
 def git(*args):
@@ -190,6 +198,11 @@ def main():
         "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
         base + "..." + head,
     )
+    numstat = git("-c", "core.quotePath=false", "diff", "--numstat", "--no-renames",
+                  "--no-ext-diff", "--diff-filter=d", base + "..." + head)
+    # No warning: images are ordinary changes.
+    for name in binary_files(numstat):
+        print("Not checked, binary: " + name)
     places = [((path, line), text) for path, line, text in added_lines(diff)]
     for commit in git("rev-list", base + ".." + head).split():
         message = git("show", "-s", "--format=%B", commit)

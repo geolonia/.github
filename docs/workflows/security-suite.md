@@ -150,8 +150,10 @@ a public repository the `public-hygiene-check` action therefore looks for these
 in the lines a pull request adds, its commit messages, its title and its
 description:
 
-- AWS account ids, alone or in an ARN (the example ids of the AWS documentation
-  are fine)
+- AWS account ids in an ARN or an ECR image name, and any other twelve-digit
+  number on a line that also has a word like "AWS" or "account". A bare number
+  without such a word is not reported. The example ids of the AWS documentation
+  are fine
 - internal hostnames: hosts under our domain with a label that is not in the
   `PUBLIC_HOSTS` list in `hygiene.py`, and RDS, ELB, ElastiCache and EC2 hosts
 - 1Password `op://` references
@@ -161,7 +163,7 @@ description:
 There is no list of private repositories in the code, because that list would be
 the leak. The check looks up each repository a pull request mentions and reports
 the ones it cannot see, up to 50 per run. A repository written without the owner
-is not found. A title or description that is edited later is checked with the next
+is not found. Binary files are not checked, only listed in the log. A title or description that is edited later is checked with the next
 push.
 
 It only warns. An annotation names the file and line but not the text. If it is a

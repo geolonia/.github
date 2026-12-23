@@ -30,8 +30,14 @@ class Lines(unittest.TestCase):
             ("account: '" + ACCOUNT + "'", "an AWS account id"),
             ("https://portal.inside." + hygiene.DOMAIN + "/x", "an internal hostname"),
             ("db.abc.ap-northeast-1.rds" + ".amazonaws.com", "an internal hostname"),
+            ("name-0123456789abcdef.elb.ap-northeast-1" + ".amazonaws.com", "an internal hostname"),
+            ("name-123.ap-northeast-1.elb" + ".amazonaws.com", "an internal hostname"),
             ("KEY=op:" + "//team/item/field", "a 1Password reference"),
             ("AWSアカウントは" + ACCOUNT, "an AWS account id"),
+            ("イメージは" + ACCOUNT + ".dkr.ecr.ap-northeast-1.amazonaws.com/app", "an AWS account id"),
+            ("IAMは" + ACCOUNT, "an AWS account id"),
+            ("AWS_ID=" + ACCOUNT, "an AWS account id"),
+            ("参照はop:" + "//team/item/field", "a 1Password reference"),
             ("The AWS account is " + ACCOUNT + ".", "an AWS account id"),
             ("詳細はportal." + hygiene.DOMAIN + "を参照", "an internal hostname"),
             ("https://inside.app." + hygiene.DOMAIN, "an internal hostname"),
@@ -50,6 +56,8 @@ class Lines(unittest.TestCase):
             "arn:aws:iam::123456789012:role/example",
             "arn:aws:s3:::bucket",
             "id: " + ACCOUNT,
+            "draws: " + ACCOUNT,
+            "https://s3.ap-northeast-1.amazonaws.com/bucket",
             "account 139.7" + ACCOUNT,
             "https://docs." + hygiene.DOMAIN + "/ and https://" + hygiene.DOMAIN,
             "https://a.tiles." + hygiene.DOMAIN + "/1/2/3",
@@ -101,6 +109,10 @@ class Diff(unittest.TestCase):
         diff = '\n'.join(['diff --git "a/x" "b/x"', "--- /dev/null",
                           '+++ "b/日本 \\"q\\".md"', "@@ -0,0 +1 @@", "+new"])
         self.assertEqual(list(hygiene.added_lines(diff)), [('日本 "q".md', 1, "new")])
+
+    def test_binary_files_are_listed(self):
+        self.assertEqual(hygiene.binary_files("1\t0\ta.md\n-\t-\timg/日本 b.png\n"),
+                         ["img/日本 b.png"])
 
     def test_file_names_cannot_inject_a_workflow_command(self):
         self.assertEqual(hygiene.escape("a,b:c\n%", True), "a%2Cb%3Ac%0A%25")
