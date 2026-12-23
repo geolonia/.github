@@ -66,6 +66,10 @@ repo, including in `.serena/memories/` files now that they are tracked.
 
 ## Verification before opening a PR
 
+The Security Suite warns about account ids, internal hostnames, `op://`
+references and private repositories (`.github/actions/public-hygiene-check`),
+but only after the push, when the text is already public. Check locally first.
+
 Build a local grep against the names of repos, domains, and workspace
 paths your org keeps private. Keep the pattern in a personal note or
 shell function - **do not commit the pattern itself to this repo**, or

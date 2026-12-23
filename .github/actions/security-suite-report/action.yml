@@ -41,6 +41,14 @@ inputs:
     description: "Number of zizmor notices."
     required: false
     default: ""
+  hygiene-status:
+    description: "Status of the public repository hygiene check (ok, warn, skip, error). skip or empty shows no row."
+    required: false
+    default: ""
+  hygiene-total:
+    description: "Number of places the hygiene check found."
+    required: false
+    default: ""
   post-comment:
     description: "\"false\" only logs the summary and gates, without commenting."
     required: false
@@ -70,4 +78,6 @@ runs:
         ZIZMOR_ERRORS: ${{ inputs.zizmor-errors }}
         ZIZMOR_WARNINGS: ${{ inputs.zizmor-warnings }}
         ZIZMOR_NOTICES: ${{ inputs.zizmor-notices }}
+        HYGIENE_STATUS: ${{ inputs.hygiene-status }}
+        HYGIENE_TOTAL: ${{ inputs.hygiene-total }}
       run: bash "${GITHUB_ACTION_PATH}/report.sh"

@@ -10,7 +10,7 @@ name: "[REUSABLE] Security Suite"
 #   * workflow-templates/security-suite.yml  the "New workflow" picker
 #     entry, for repos that opt in manually instead of via the ruleset.
 #
-# It runs four scanners as steps of ONE job:
+# It runs these checks as steps of ONE job:
 #
 #   * betterleaks secret-leak gate (PR diff)
 #   * bumblebee   supply-chain package inventory vs. threat-intel catalogs
@@ -19,6 +19,8 @@ name: "[REUSABLE] Security Suite"
 #                 checkout, template injection, excessive permissions,
 #                 credential persistence)
 #   * pinact      GitHub Actions SHA-pinning check
+#   * hygiene     public repositories only: internal names (account ids,
+#                 internal hostnames, private repositories) in the PR diff
 #
 # One job, not one per scanner: GitHub bills every job rounded up to a full
 # minute, and each scanner takes 10 to 25 seconds. As five jobs the suite was
@@ -42,7 +44,9 @@ name: "[REUSABLE] Security Suite"
 # for pinact block the PR. zizmor ERROR-severity findings block the PR; zizmor
 # warnings/notices and pinact findings are warn-only. pinact exits non-zero
 # for findings and for its own errors alike, so a pinact run that fails is
-# reported as a warning, as before.
+# reported as a warning, as before. The hygiene check never blocks, not even
+# when it does not complete: it is new, and is warn-only until its rate of false
+# positives is known.
 #
 # Permissions: the job needs pull-requests: write for the comment. A called
 # reusable can only downgrade the caller's token, so the CALLER job's `uses:`
@@ -125,6 +129,16 @@ jobs:
         continue-on-error: true
         uses: $/.github/actions/action-pinning
 
+      # Does nothing in a private repository. Never blocks (see Gating above).
+      - name: Public repository hygiene
+        id: hygiene
+        # A step that runs into this fails, which continue-on-error allows. The
+        # job's own timeout would block the pull request.
+        timeout-minutes: 5
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: $/.github/actions/public-hygiene-check
+
       # Warn-only in the suite: an unpinned or comment-mismatched action
       # reports a warning row instead of blocking the PR.
       - name: Summary comment and gate
@@ -141,3 +155,5 @@ jobs:
           zizmor-errors: ${{ steps.zizmor.outputs.errors }}
           zizmor-warnings: ${{ steps.zizmor.outputs.warnings }}
           zizmor-notices: ${{ steps.zizmor.outputs.notices }}
+          hygiene-status: ${{ steps.hygiene.outputs.status || 'error' }}
+          hygiene-total: ${{ steps.hygiene.outputs.total }}

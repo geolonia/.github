@@ -3,7 +3,7 @@
 #
 # Run by the security-suite-report action, with each scanner's
 # status and counts in the environment (SUPPLY_*, SECRET_*, PIN_STATUS,
-# ZIZMOR_*) plus GH_TOKEN, REPO, PR_NUMBER, RUN_URL and HEAD_SHA. Exits 1
+# ZIZMOR_*, HYGIENE_*) plus GH_TOKEN, REPO, PR_NUMBER, RUN_URL and HEAD_SHA. Exits 1
 # when an error-severity condition blocks the pull request.
 set -euo pipefail
 MARKER="<!-- security-suite-v1 -->"
@@ -64,6 +64,15 @@ else
   ZIZMOR_GLYPH="⚠️"; ZIZMOR_SEV="warn"; ZIZMOR_MSG="Findings (warn-only; see annotations)"
 fi
 
+# Public repositories only: skip (a private repository) and an empty status
+# show no row. Never part of the gate.
+case "${HYGIENE_STATUS:-}" in
+  ok) HYGIENE_MSG="No internal names in the change" ;;
+  warn) HYGIENE_MSG="${HYGIENE_TOTAL:-?} possible internal name(s) (warn-only; see annotations)" ;;
+  ""|skip) HYGIENE_MSG="" ;;
+  *) HYGIENE_MSG="Did not complete (warn-only; see run)" ;;
+esac
+
 # Overall callout + gate. Any error-severity condition FAILS the
 # suite (this job exits 1 at the end): a hard gate
 # (bumblebee/betterleaks/pinact) that failed or errored, OR a zizmor
@@ -77,7 +86,8 @@ if printf '%s' "${GATES}" | grep -qwE "fail|error"; then
 elif [ "${ZIZMOR_SEV}" = "error" ]; then
   CALLOUT="> [!CAUTION]"$'\n'"> zizmor found error-severity issues. These block this PR. Fix them, or add a justified ignore to \`zizmor.yml\`."
   SUITE_FAILED=1
-elif printf '%s' "${GATES}" | grep -qw "warn" || [ "${ZIZMOR_SEV}" = "warn" ]; then
+elif printf '%s' "${GATES}" | grep -qw "warn" || [ "${ZIZMOR_SEV}" = "warn" ] ||
+  printf '%s' "${HYGIENE_STATUS:-}" | grep -qwE "warn|error"; then
   CALLOUT="> [!WARNING]"$'\n'"> Warnings only. These do not block the PR, but please review them."
 else
   CALLOUT="> [!NOTE]"$'\n'"> All security checks passed."
@@ -95,6 +105,9 @@ BODY_FILE="${RUNNER_TEMP}/suite-comment.md"
   echo "| $(glyph "${SECRET_STATUS}") Secrets · \`betterleaks\` | ${SECRET_MSG} |"
   echo "| $(glyph "${PIN_STATUS}") Action pinning · \`pinact\` | ${PIN_MSG} |"
   echo "| ${ZIZMOR_GLYPH} Actions audit · \`zizmor\` | ${ZIZMOR_MSG} |"
+  if [ -n "${HYGIENE_MSG}" ]; then
+    echo "| $(glyph "${HYGIENE_STATUS}") Public repository · \`hygiene\` | ${HYGIENE_MSG} |"
+  fi
   echo ""
   echo "${CALLOUT}"
   echo ""
