@@ -21,7 +21,7 @@ set -uo pipefail
 
 # The pinned release, used when the caller passes none. The suite and the
 # standalone reusable both get it from here, so a bump is one edit.
-BUMBLEBEE_VERSION="${BUMBLEBEE_VERSION:-v0.1.2}"
+BUMBLEBEE_VERSION="${BUMBLEBEE_VERSION:-v0.2.1}"
 
 # The token is only for the release download: the scanner itself does not
 # inherit it.
